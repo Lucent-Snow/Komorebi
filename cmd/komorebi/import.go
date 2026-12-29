@@ -52,11 +52,15 @@ func importCatalog(l *Library, runtime Runtime, inventory, art, local, bench str
 			if !regular(src) {
 				continue
 			}
+			dest, err := checkedDir(runtime.Data, true, "Artwork")
+			if err != nil {
+				return err
+			}
 			f, err := os.Open(src)
 			if err != nil {
 				return err
 			}
-			err = atomicFile(filepath.Join(runtime.Data, "Artwork", name), func(dst io.Writer) error { _, e := io.Copy(dst, f); return e })
+			err = atomicFile(filepath.Join(dest, name), func(dst io.Writer) error { _, e := io.Copy(dst, f); return e })
 			f.Close()
 			if err != nil {
 				return err
