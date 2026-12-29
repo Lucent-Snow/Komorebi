@@ -478,12 +478,29 @@ func main() {
 		fmt.Println("KomorebiPlayer + ARTEMIS · SHA-256 OK")
 		return
 	}
-	works, err = loadTitles(dir)
-	if err != nil {
-		log.Print(err)
+	importing := *index != "" || *local != ""
+	if !importing {
+		name := "木漏日"
+		if dir != canonical(defaultPath()) {
+			digest := sha256.Sum256([]byte(dir))
+			name += fmt.Sprintf("-%x", digest[:5])
+		}
+		mygo.App.SetName(name)
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
 	}
-	l, err := loadLibrary(dir)
-	if *index != "" || *local != "" {
+	lock, err := lockProfile(dir)
+	var l *Library
+	if err == nil {
+		defer lock.Close()
+		works, err = loadTitles(dir)
+		if err != nil {
+			log.Print(err)
+		}
+		l, err = loadLibrary(dir)
+	}
+	if importing {
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -491,15 +508,6 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Printf("作品 %d\n", len(l.Games))
-		return
-	}
-	name := "木漏日"
-	if dir != canonical(defaultPath()) {
-		digest := sha256.Sum256([]byte(dir))
-		name += fmt.Sprintf("-%x", digest[:5])
-	}
-	mygo.App.SetName(name)
-	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 	if err != nil {
