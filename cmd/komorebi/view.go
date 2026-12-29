@@ -105,20 +105,15 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 				txt(c, "KOMOREBI", 9.7, 650, palette(c).muted).LetterSpacing(1.7)
 			})
 		})
-		counts := a.results.counts
+		selected := a.navIndex()
 		itemHeight, gap := float32(40), float32(4)
 		if s.h-h < 535 {
 			itemHeight, gap = 36, 2
 		}
 		ui.Column(c).Role(ui.RoleNavigation).Label("书架分类").Padding(19, 13, 0).Gap(gap).Children(func() {
-			for i := range navigation {
-				if i == navProgress {
-					ui.Row(c).Height(itemHeight+4).Padding(9, 13, 0).Children(func() {
-						txt(c, "游玩进度", 12, 530, palette(c).muted).LetterSpacing(.5)
-					})
-				}
-				a.navItem(c, i, counts[i], itemHeight)
-			}
+			a.navGroup(c, navLibrary, navProgress, selected, itemHeight, gap)
+			ui.Box(c).Height(1).Margin(6, 13, 4).Background(palette(c).navLine)
+			a.progressNav(c, selected, itemHeight, gap)
 		})
 		ui.Spacer(c)
 		ui.Row(c).Padding(0, 13, 14).Children(func() {

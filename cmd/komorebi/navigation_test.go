@@ -33,6 +33,10 @@ func TestSidebarNavigation(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 920, 625)
 	for i, item := range navigation {
+		if i == navProgress {
+			navClick(t, tt, "游玩进度")
+			tt.Advance(250 * time.Millisecond)
+		}
 		navClick(t, tt, item.title)
 		if a.page != item.key {
 			t.Fatalf("click %s opened %s", item.key, a.page)
@@ -63,6 +67,73 @@ func TestSidebarNavigation(t *testing.T) {
 	got := a.sidebarCounts()
 	if a.lib.Night || got[navProgress] != 0 || got[navProgress+1] != 1 {
 		t.Fatal("progress or appearance did not update", got)
+	}
+}
+
+// Isolate animation scheduling from the shelf's independent scrolling and
+// artwork updates. The narrow sidebar still uses the real click targets.
+func sidebarTester(a *App) *ui.Tester {
+	return ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(dayTheme)
+		a.shortcuts(c)
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			a.sidebar(c, dimensions(920, 625, false))
+		})
+	}, 184, 625)
+}
+
+func TestProgressDisclosure(t *testing.T) {
+	a := navigationFixture(t)
+	tt := sidebarTester(a)
+	initial, ok := tt.AccessByRole(ui.RoleDisclosure, "游玩进度")
+	if !ok || initial.Expanded || tt.HasText("未分类") {
+		t.Fatal("progress should be collapsed on first launch")
+	}
+	navClick(t, tt, "游玩进度")
+	tt.Advance(60 * time.Millisecond)
+	if tr, ok := tt.Access("游玩进度"); !ok || !tr.Expanded || tr.Bounds != initial.Bounds || !tt.FramePending() {
+		t.Fatalf("opening moved the disclosure or skipped the animation: %+v", tr)
+	}
+	// A second click while opening reverses the motion in place.
+	navClick(t, tt, "游玩进度")
+	tt.Advance(250 * time.Millisecond)
+	if a.progressOpen || tt.HasText("未分类") || tt.FramePending() {
+		t.Fatal("interrupted disclosure did not settle closed")
+	}
+	tt.Key(ui.Cmd, ui.Key8)
+	tt.Advance(250 * time.Millisecond)
+	if info, ok := tt.Access("已通关"); !ok || info.Current != ui.CurrentPage || !a.progressOpen {
+		t.Fatal("shortcut did not open the selected progress page")
+	}
+	navClick(t, tt, "游玩进度")
+	tt.Advance(250 * time.Millisecond)
+	if tr, ok := tt.Access("游玩进度"); !ok || tr.Expanded || tr.Description != "已通关" || a.page != "s3" {
+		t.Fatalf("lost the active category on collapse: %+v", tr)
+	}
+}
+
+func TestSidebarSelectionMotion(t *testing.T) {
+	a := navigationFixture(t)
+	tt := sidebarTester(a)
+	before, _ := tt.Find("我的收藏")
+	tt.Key(ui.Cmd, ui.Key2)
+	tt.Advance(50 * time.Millisecond)
+	if after, ok := tt.Find("我的收藏"); !ok || after != before || !tt.FramePending() {
+		t.Fatal("highlight should move while its target stays put")
+	}
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("unchanged sidebar kept requesting frames")
+	}
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Key(ui.Cmd, ui.Key9)
+	if !a.progressOpen || a.page != "s4" || tt.FramePending() {
+		t.Fatal("reduced motion should show the target immediately")
+	}
+	navClick(t, tt, "游玩进度")
+	if tt.HasText("未分类") || tt.FramePending() {
+		t.Fatal("reduced motion should hide the panel immediately")
 	}
 }
 

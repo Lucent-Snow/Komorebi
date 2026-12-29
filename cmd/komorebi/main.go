@@ -21,6 +21,7 @@ type App struct {
 	lib                   *Library
 	rt                    Runtime
 	page, query, selected string
+	progressOpen          bool
 	search                ui.Handle
 	scroller              ui.ScrollState
 	viewport              shelfViewport

@@ -28,14 +28,16 @@ var navigation = [...]route{
 	{"s4", "pause", states[4]},
 }
 
-func (a *App) title() string {
-	for _, n := range navigation {
+func (a *App) navIndex() int {
+	for i, n := range navigation {
 		if n.key == a.page {
-			return n.title
+			return i
 		}
 	}
-	return navigation[navLibrary].title
+	return navLibrary
 }
+
+func (a *App) title() string { return navigation[a.navIndex()].title }
 
 type navCounts [len(navigation)]int
 
@@ -85,7 +87,64 @@ func (a *App) shortcuts(c *ui.Context) {
 		c.OnShortcut(0, ui.KeyEscape, a.clearQuery)
 	}
 	for i, item := range navigation {
-		c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.navigate(item.key) })
+		c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() {
+			if i >= navProgress {
+				a.progressOpen = true
+			}
+			a.navigate(item.key)
+		})
+	}
+}
+
+// Move only the highlight. The buttons keep their layout and hit targets
+// as the animation changes direction or the window resizes.
+func (a *App) navGroup(c *ui.Context, first, end, selected int, height, gap float32) {
+	group := ui.Column(c).Gap(gap).Shrink(0)
+	row := min(max(first, selected), end-1) - first
+	at := group.AnimateTo("row", float32(row), fast)
+	opacity := group.AnimateTo("selection", blend(selected >= first && selected < end), fast)
+	group.Children(func() {
+		if opacity > 0 {
+			ui.Box(c.Key("selection")).Absolute().Left(0).Right(0).Top(at * (height + gap)).Height(height).
+				Radius(10).Background(palette(c).selection.Alpha(opacity)).ZIndex(-1).PassThrough()
+		}
+		for i := first; i < end; i++ {
+			a.navItem(c, i, a.results.counts[i], height)
+		}
+	})
+}
+
+func (a *App) progressNav(c *ui.Context, selected int, height, gap float32) {
+	p := palette(c)
+	part := ui.CollapsibleBase(c.Key("progress"), &a.progressOpen)
+	t := part.Progress()
+	b := part.Trigger.Label("游玩进度").Cursor(ui.CursorPointer).AlignItems(ui.Center).FillWidth().Height(height).Radius(10).PaddingX(13)
+	fg := p.body
+	if selected >= navProgress && t < 1 {
+		fg = p.body.Mix(p.blue, 1-t)
+		b.Background(p.selection.Alpha(1 - t))
+	} else if b.Hovered() {
+		b.Background(p.navHover)
+	}
+	if b.Pressed() {
+		b.Background(p.pressed)
+	}
+	if selected >= navProgress && !a.progressOpen {
+		b.Description(navigation[selected].title).Current(ui.CurrentPage)
+	}
+	b.Children(func() {
+		icon(c, "right", 18.5, fg).Rotate(90 * t)
+		txt(c, "游玩进度", 14.4, 530, fg).Margin(0, 0, 0, 10)
+		if selected >= navProgress && t < 1 {
+			ui.Spacer(c)
+			txt(c, navigation[selected].title, 12.5, 550, p.blue.Alpha(1-t))
+		}
+	})
+	panel := part.Panel(func() {
+		a.navGroup(c, navProgress, len(navigation), selected, height-2, gap)
+	})
+	if panel.Valid() {
+		panel.Padding(0, 0, 0, 8).Disabled(!a.progressOpen).DimDisabled(false).AccessHidden(!a.progressOpen)
 	}
 }
 
@@ -103,7 +162,7 @@ func (a *App) navItem(c *ui.Context, i, count int, height float32) {
 	fg, number := p.body, p.muted
 	weight := 480
 	if selected {
-		b.Background(p.selection).Current(ui.CurrentPage)
+		b.Current(ui.CurrentPage)
 		fg, number, weight = p.blue, p.blue, 620
 	} else if b.Hovered() {
 		b.Background(p.navHover)
