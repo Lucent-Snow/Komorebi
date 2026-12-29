@@ -143,6 +143,7 @@ func discover(paths []string) Scan {
 }
 
 func (l *Library) add(g *Game, target string) (*Game, bool, error) {
+	l.search = nil
 	var related *Game
 	var candidates int
 	for _, old := range l.Games {

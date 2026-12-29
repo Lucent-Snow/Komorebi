@@ -215,3 +215,10 @@ func BenchmarkDiscoverNoGames(b *testing.B) {
 		}
 	}
 }
+
+func TestDecomposedKanaAndFullWidthFolder(t *testing.T) {
+	exe, _ := chooseFiles("シ\u3099ャスミンＡ", []string{"Other.exe", "ジャスミンa.exe"}, nil)
+	if exe != "ジャスミンa.exe" {
+		t.Fatal("equivalent title did not match", exe)
+	}
+}

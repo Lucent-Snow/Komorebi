@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	textnorm "golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -137,7 +139,7 @@ func norm(s string) string {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, s)
+	}, textnorm.NFKC.String(s))
 }
 
 func validExe(path string) bool {
