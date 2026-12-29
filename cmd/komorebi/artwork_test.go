@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestArtworkSizesAndReuse(t *testing.T) {
@@ -90,6 +92,23 @@ func TestArtworkFallbackAndLimits(t *testing.T) {
 	}
 	if a.bitmap(put(t, dir, "too-big.jpg", string(jpeg))) != nil {
 		t.Fatal("accepted more than 16 million pixels")
+	}
+}
+
+func TestArtworkPNGAlpha(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 20, 1800))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+3] = 128, 128
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	p := readPhoto(put(t, t.TempDir(), "cover.jpg", data.String()), false)
+	screen := ui.Render(func(c *ui.Context) { ui.Image(c, p.bitmap).Size(10, 900) }, 10, 900, 1)
+	// Half-transparent red over the tester's white window.
+	if c := screen.RGBAAt(5, 450); c.R != 255 || c.G != 127 || c.B != 127 {
+		t.Fatalf("scaled transparent PNG %v", c)
 	}
 }
 

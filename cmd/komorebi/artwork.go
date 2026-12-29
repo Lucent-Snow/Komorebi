@@ -29,6 +29,7 @@ type photo struct {
 	bitmap          *ui.Bitmap
 	tick, releaseAt uint64
 	wide            bool // Also true for an unscaled original, reusable as a banner.
+	compressed      bool
 	bytes           int
 }
 
@@ -46,7 +47,7 @@ func readPhoto(path string, wide bool) *photo {
 	if _, err := io.ReadFull(f, data); err != nil {
 		return &photo{}
 	}
-	s, _, err := image.DecodeConfig(bytes.NewReader(data))
+	s, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || s.Width <= 0 || s.Height <= 0 || s.Width > 16_000_000/s.Height {
 		return &photo{}
 	}
@@ -62,9 +63,15 @@ func readPhoto(path string, wide bool) *photo {
 	// MyGo retains only pixels for scaled images. For small, efficiently
 	// compressed originals, let Metal keep the texture and release CPU pixels.
 	if scaled || len(data) >= 4*s.Width*s.Height {
-		p.bitmap, _ = ui.DecodeBitmapScaled(data, side)
+		if scaled && format == "jpeg" {
+			p.bitmap = jpegThumbnail(data, s, side)
+		}
+		if p.bitmap == nil {
+			p.bitmap, _ = ui.DecodeBitmapScaled(data, side)
+		}
 	} else {
 		p.bitmap, _ = ui.DecodeBitmap(data)
+		p.compressed = true
 		p.bytes = len(data)
 	}
 	if p.bitmap == nil {
@@ -166,8 +173,8 @@ func (a *App) trimImages() {
 			continue
 		}
 		total += p.bytes
-		if p.bitmap != nil && p.releaseAt == a.stamp {
-			// Once only. Releasing every frame makes CPU rendering decode again.
+		if p.compressed && p.releaseAt == a.stamp {
+			// Release once. A raw thumbnail would only rebuild its mipmaps.
 			p.bitmap.ReleasePixels()
 		}
 	}
