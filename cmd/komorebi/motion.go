@@ -9,7 +9,10 @@ import (
 // Keep motion tied to an interaction. Pose and content changes can run in
 // paint-only frames, without rebuilding a shelf or retriggering its search.
 var (
-	lift       = ui.Animation{Spring: ui.SpringOptions{Duration: 245 * time.Millisecond, Bounce: .09}}
+	// Covers and panels move in points only. MyGo can fold a translation
+	// into the geometry of the shadow and rounded clip. Scaling those large
+	// surfaces would require transforming them on every frame.
+	lift       = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: .085, Precision: .065}}
 	pop        = ui.Animation{Spring: ui.SpringOptions{Duration: 275 * time.Millisecond, Bounce: .26}}
 	drift      = ui.Animation{Duration: 380 * time.Millisecond, Ease: ui.EaseOut}
 	tint       = ui.ElementTransition{Duration: 135 * time.Millisecond, Colors: true}
@@ -42,9 +45,9 @@ func iconFeedback(button, glyph ui.Element) {
 func liftCover(box ui.Element, hover, pressed bool) {
 	p := ui.Pose{}
 	if pressed {
-		p.Scale = .982
+		p.Y = 2
 	} else if hover {
-		p.Y, p.Scale = -5, 1.018
+		p.Y = -6
 	}
 	box.AnimatePose(p, lift)
 }
@@ -59,7 +62,7 @@ func sheetMotion(c *ui.Context, backdrop, panel ui.Element) {
 	opened := ui.Local(panel, "open", func() bool { return false })
 	pose := ui.Pose{}
 	if !*opened {
-		pose = ui.Pose{Y: 13, Scale: .974}
+		pose = ui.Pose{Y: 16}
 		*opened = true
 		c.Invalidate()
 	}

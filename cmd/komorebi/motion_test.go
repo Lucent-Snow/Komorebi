@@ -35,6 +35,11 @@ func TestMotionAndRest(t *testing.T) {
 		start := bytes.Clone(tt.Image().Pix)
 		tt.Advance(65 * time.Millisecond)
 		mid := bytes.Clone(tt.Image().Pix)
+		// Check the animation on the virtual clock, before the tooltip timer.
+		tt.Advance(235 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("cover still requesting frames after 300 ms", reduced)
+		}
 		rest()
 		if !reduced && (bytes.Equal(start, mid) || bytes.Equal(mid, tt.Image().Pix)) {
 			t.Fatal("no intermediate hover")
