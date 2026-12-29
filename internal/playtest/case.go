@@ -286,8 +286,8 @@ func checkProfile(profile, gameID string) (string, error) {
 
 // On relaunch, a replaced save directory or slot could point at an original.
 // Check the known save locations without walking the entire game again.
-func checkSaves(folder, mode string) error {
-	dirs, err := savepaths.Local(folder, mode == "wine")
+func checkSaves(folder string) error {
+	dirs, err := savepaths.Playtest(folder)
 	if err != nil {
 		return err
 	}
@@ -343,7 +343,7 @@ func Start(profile, gameID, folder, mode string, double, extra bool) (Session, e
 	default:
 		return Session{}, errors.New("实测仅支持原生内核与 Wine")
 	}
-	if err := checkSaves(folder, mode); err != nil {
+	if err := checkSaves(folder); err != nil {
 		return Session{}, err
 	}
 	sessionMu.Lock()

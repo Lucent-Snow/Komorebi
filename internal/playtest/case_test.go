@@ -212,6 +212,47 @@ func TestPlaytestChecksSaveVariants(t *testing.T) {
 	}
 }
 
+func TestRelaunchChecksFreshSaveLocations(t *testing.T) {
+	for _, mode := range []string{"core", "wine"} {
+		for _, tc := range []struct{ dir, link string }{
+			{"UsErDaTa", "directory"}, {"UserData", "file"}, {"UserData", "hard"},
+			{"Save", "directory"}, {"Saves", "hard"}, {"GaMe/SaVeS", "file"},
+		} {
+			t.Run(mode+"/"+tc.dir+"/"+tc.link, func(t *testing.T) {
+				profile, game, c := newCase(t, t.TempDir(), "abcd01234567")
+				dir := filepath.Join(game, tc.dir)
+				slot := filepath.Join(dir, "nested", "slot")
+				if err := os.MkdirAll(filepath.Dir(slot), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(slot, []byte("new"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				first, err := Start(profile, c.GameID, game, mode, false, false)
+				if err != nil {
+					t.Fatal("blocked a local save", err)
+				}
+				if err := first.Finish(profile, true); err != nil {
+					t.Fatal(err)
+				}
+				switch tc.link {
+				case "directory":
+					replaceWithLink(t, dir)
+				case "file":
+					replaceWithLink(t, slot)
+				case "hard":
+					if err := os.Link(slot, filepath.Join(t.TempDir(), "outside")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := Start(profile, c.GameID, game, mode, false, false); err == nil {
+					t.Fatal("accepted a link after the first launch")
+				}
+			})
+		}
+	}
+}
+
 func TestReplacedProfileAndEvidence(t *testing.T) {
 	const id = "abcd01234567"
 	repo := t.TempDir()
