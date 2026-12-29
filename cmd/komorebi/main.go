@@ -32,6 +32,7 @@ type App struct {
 	scanJob               *scanJob
 	message               string
 	ready                 map[string]bool
+	checks                readiness
 	results               shelfResults
 	coreErr               string
 	images                map[string]*photo
@@ -51,17 +52,23 @@ type playing struct {
 }
 
 func newApp(l *Library, r Runtime) *App {
-	a := &App{coreErr: "校验中", lib: l, rt: r, page: "library", images: map[string]*photo{}}
+	a := appState(l, r)
 	a.refresh()
 	return a
 }
 
-func (a *App) refresh() {
-	a.results = shelfResults{}
-	a.ready = make(map[string]bool, len(a.lib.Games))
-	for _, g := range a.lib.Games {
-		a.ready[g.ID] = g.files()
+func appState(l *Library, r Runtime) *App {
+	return &App{coreErr: "校验中", lib: l, rt: r, page: "library", images: map[string]*photo{}}
+}
+
+func newWindowApp(l *Library, r Runtime) *App {
+	a := appState(l, r)
+	a.checks.onMain = mygo.RunOnMain
+	a.ready = make(map[string]bool, len(l.Games))
+	for _, g := range l.Games {
+		a.ready[g.ID] = g.fileTarget().path != ""
 	}
+	return a
 }
 
 func (a *App) show() {
@@ -97,9 +104,8 @@ func (a *App) saveGame(g *Game, next Game) bool {
 		*g = old
 		return false
 	}
-	if old.Folder != g.Folder || old.Mode != g.Mode || old.Archive != g.Archive ||
-		old.Executable != g.Executable || old.Application != g.Application {
-		a.ready[g.ID] = g.files()
+	if old.fileTarget() != g.fileTarget() {
+		a.refreshLinks([]*Game{g})
 	}
 	return true
 }
@@ -343,8 +349,7 @@ func (a *App) integrate(result Scan, target string) {
 	for i, g := range previous.Games {
 		previousGames[i] = *g
 	}
-	count := 0
-	var first *Game
+	var linked []*Game
 	for _, item := range result.Items {
 		g, changed, err := a.lib.add(item, target)
 		if err != nil {
@@ -356,19 +361,17 @@ func (a *App) integrate(result Scan, target string) {
 			return
 		}
 		if changed {
-			if first == nil {
-				first = g
-			}
-			count++
+			linked = append(linked, g)
 		}
 	}
-	if count == 0 {
+	if len(linked) == 0 {
 		a.message = "游戏已在库中"
 		if result.Skipped > 0 {
 			a.message = "没有新增游戏，部分项目已跳过"
 		}
 		return
 	}
+	first := linked[0]
 	showImported := target == "" && !a.sheetOpen
 	if showImported {
 		a.lib.InstalledOnly = false
@@ -381,13 +384,13 @@ func (a *App) integrate(result Scan, target string) {
 		}
 		return
 	}
-	a.refresh()
+	a.refreshLinks(linked)
 	if showImported {
 		a.navigate("library")
 	} else if target != "" && (!a.sheetOpen || a.sheet == "detail" && a.selected == target) {
 		a.openSheet("detail", first)
 	}
-	a.message = fmt.Sprintf("已关联 %d 款本机游戏", count)
+	a.message = fmt.Sprintf("已关联 %d 款本机游戏", len(linked))
 	if result.Skipped > 0 || len(result.Problems) > 0 {
 		a.message += " · 部分项目已跳过"
 	}
@@ -455,7 +458,7 @@ func (a *App) window() {
 			}
 		})
 	})
-	a.win.OnFocus(func() { a.win.Update(a.refresh) })
+	a.win.OnFocus(a.refresh)
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if a.mustWait() {
 			a.cancelScan()
@@ -473,6 +476,7 @@ func (a *App) window() {
 	})
 	a.win.Show()
 	a.win.Focus()
+	a.refresh()
 	go func() {
 		err := a.rt.verify()
 		a.win.Update(func() {
@@ -556,7 +560,7 @@ func main() {
 			mygo.App.Quit()
 		})
 	} else {
-		a := newApp(l, rt)
+		a := newWindowApp(l, rt)
 		a.testProfile = *trial
 		mygo.App.OnSecondInstance(func([]string, string) { a.show() })
 		mygo.App.WhenReady(a.window)

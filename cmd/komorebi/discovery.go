@@ -67,20 +67,7 @@ func (g *Game) wineFolder() string {
 	return g.Folder
 }
 
-func (g *Game) files() bool {
-	if g.Folder == "" {
-		return false
-	}
-	switch g.Mode {
-	case native:
-		return regular(g.Archive)
-	case wine:
-		return regular(g.Executable)
-	case mac:
-		return directory(g.Application)
-	}
-	return directory(g.Folder)
-}
+func (g *Game) files() bool { return g.fileTarget().exists() }
 
 // Removing a folder association never removes games or saves. A separately
 // installed compatibility environment can be reused when the original returns.

@@ -155,6 +155,7 @@ func (a *App) beginGame(g Game) {
 }
 
 func (a *App) endGame(g Game, p *playing, result gameResult) {
+	a.refreshGame(g.ID)
 	a.busy = ""
 	a.active = nil
 	if result.observeErr != nil {
