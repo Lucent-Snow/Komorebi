@@ -101,6 +101,7 @@ int getFrame(Engine *e,ShinkiEmuFrameSurface *f){
     if(s.state==ShinkiEmuSESSION_FINISHED)return 2;
     if(s.state==ShinkiEmuSESSION_FAILED){e->error=s.error;return -1;}
     if(s.output_epoch&&s.output_epoch!=e->last.output_epoch)e->last=(ShinkiEmuFrameIdentity){1,s.output_epoch,0};
+    if(!f)return 0;
     if(e->frames->frame(e->session.session,e->last,f,&e->error)){releaseFrame(f);return -1;}
     if(f->reserved||f->identity.session_epoch!=1||f->identity.output_epoch!=e->last.output_epoch){
         releaseFrame(f);return fail(e,"Invalid frame epoch");

@@ -16,6 +16,15 @@ static NSRect fitted(NSSize screen, double aspect) {
     return NSMakeRect((screen.width-w)*.5,(screen.height-h)*.5,w,h);
 }
 
+// Source and Metal row padding are independent and may contain arbitrary bytes.
+static BOOL equalPixels(const unsigned char *a, NSUInteger pitch, const unsigned char *b,
+                        NSUInteger stride, NSUInteger rowBytes, NSUInteger rows) {
+    if(pitch==rowBytes&&stride==rowBytes)return memcmp(a,b,rowBytes*rows)==0;
+    for(NSUInteger y=0;y<rows;y++)
+        if(memcmp(a+y*pitch,b+y*stride,rowBytes)!=0)return NO;
+    return YES;
+}
+
 @interface Canvas : NSView {
     // All ownership changes and submissions are serialized on the AppKit thread.
     // The latest command buffer for each slot fences all prior reads on this queue.
@@ -24,6 +33,8 @@ static NSRect fitted(NSSize screen, double aspect) {
     id<MTLCommandBuffer> _fence[2];
     NSUInteger _slot;
     BOOL _presented;
+    NSSize _drawableSize;
+    CGFloat _backingScale;
 #ifdef HOST_TEST
     double _sampleStart;
     uint64_t _received, _drawn, _reused, _bytes;
@@ -47,6 +58,9 @@ static NSRect fitted(NSSize screen, double aspect) {
 @public Engine _engine;
     atomic_bool _pendingFrame;
     atomic_bool _background;
+@private
+    NSCondition *_activity;
+    double _activeUntil;
 }
 @property(strong) NSWindow *window;
 @property(strong) Canvas *view;
@@ -62,6 +76,7 @@ static NSRect fitted(NSSize screen, double aspect) {
 @property int status;
 @property(copy) NSString *test;
 - (void)queueEvent:(ShinkiEmuInputEvent)input physical:(NSString*)physical logical:(NSString*)logical;
+- (void)noteActivity;
 - (void)stop;
 @end
 
@@ -108,34 +123,52 @@ static NSRect fitted(NSSize screen, double aspect) {
     self.tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved|NSTrackingInVisibleRect|NSTrackingActiveInKeyWindow owner:self userInfo:nil];
     [self addTrackingArea:self.tracking];
 }
+- (BOOL)suspended {
+    NSWindow *window=self.window;
+    return !window.visible||window.miniaturized||!(window.occlusionState&NSWindowOcclusionStateVisible);
+}
 - (void)layout {
     [super layout];
+    [self updateDrawable];
+}
+- (void)updateDrawable {
     if (!self.metal) return;
     NSSize sz=[self convertSizeToBacking:self.bounds.size];
     if(sz.width<1||sz.height<1)return;
-    self.metal.contentsScale=self.window.backingScaleFactor ?: 1;
-    self.metal.drawableSize=sz;
-    if(self.last)[self drawFrame];
+    CGFloat scale=self.window.backingScaleFactor ?: 1;
+    if(_backingScale!=scale||!NSEqualSizes(_drawableSize,sz)){
+        _backingScale=scale;
+        _drawableSize=sz;
+        self.metal.contentsScale=scale;
+        self.metal.drawableSize=sz;
+        _presented=NO;
+    }
+    [self drawFrame];
 }
 - (void)drawFrame {
-    _presented=NO;
-    if (!self.last || !self.window.visible || self.window.miniaturized)return;
+    if(_presented||!self.last||self.suspended)return;
+    [self submitFrame];
+}
+- (void)submitFrame {
     id<CAMetalDrawable> out=[self.metal nextDrawable];
-    if(!out)return;
+    if(out)[self renderTo:out.texture drawable:out];
+}
+- (void)renderTo:(id<MTLTexture>)target drawable:(id<CAMetalDrawable>)out {
     MTLRenderPassDescriptor *pass=MTLRenderPassDescriptor.renderPassDescriptor;
-    pass.colorAttachments[0].texture=out.texture;
+    pass.colorAttachments[0].texture=target;
     pass.colorAttachments[0].loadAction=MTLLoadActionClear;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     pass.colorAttachments[0].clearColor=MTLClearColorMake(0.02,0.023,0.03,1);
     id<MTLCommandBuffer> cb=[self.queue commandBuffer];
     id<MTLRenderCommandEncoder> enc=[cb renderCommandEncoderWithDescriptor:pass];
-    NSRect box=fitted(NSMakeSize(out.texture.width,out.texture.height),self.aspect);
+    if(!enc)return;
+    NSRect box=fitted(NSMakeSize(target.width,target.height),self.aspect);
     [enc setViewport:(MTLViewport){box.origin.x,box.origin.y,box.size.width,box.size.height,0,1}];
     [enc setRenderPipelineState:self.pipeline];
     [enc setFragmentTexture:self.last atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     [enc endEncoding];
-    [cb presentDrawable:out];
+    if(out)[cb presentDrawable:out];
     _fence[_slot]=cb;
     [cb commit];
     _presented=YES;
@@ -164,14 +197,19 @@ static NSRect fitted(NSSize screen, double aspect) {
     }
     _received++;
 #endif
-    // Identical generations may still arrive while the scenario is waiting.
+    // New generations may still carry identical pixels while a scene is idle.
     // Comparing shared storage costs one read and avoids a new drawable, copy
     // and GPU submission. Input always uses the latest equivalent identity.
-    if(_presented&&self.last&&self.last.width==w&&self.last.height==h&&self.last.pixelFormat==type&&
-       self.aspect==aspect&&pitch==info.stride&&_storage[_slot].length==bytes&&
-       self.displayed.output_epoch==frame.identity.output_epoch&&
-       memcmp(_storage[_slot].contents,src,bytes)==0){
+    if(self.last&&self.last.width==w&&self.last.height==h&&self.last.pixelFormat==type&&
+       _storage[_slot].length==bytes&&self.displayed.output_epoch==frame.identity.output_epoch&&
+       equalPixels(_storage[_slot].contents,pitch,src,info.stride,w*4,h)){
+        if(self.aspect!=aspect){
+            self.aspect=aspect;
+            _presented=NO;
+            [self.reader noteActivity];
+        }
         self.displayed=frame.identity;
+        [self drawFrame];
 #ifdef HOST_TEST
         _reused++;
 #endif
@@ -198,20 +236,24 @@ static NSRect fitted(NSSize screen, double aspect) {
     if(pitch==info.stride)memcpy(dst,src,bytes);
     else for(uint32_t y=0;y<h;y++)memcpy(dst+y*pitch,src+y*info.stride,w*4);
 #ifdef HOST_TEST
-    _bytes+=bytes;
+    _bytes+=pitch==info.stride?bytes:(NSUInteger)w*4*h;
 #endif
     _slot=freeSlot;
+    if(!self.last)[self updateDrawable];
     self.last=tex;
     self.displayed=frame.identity;
+    _presented=NO;
     [self drawFrame];
+    [self.reader noteActivity];
 }
 - (void)signalWindow {
     Reader *reader=self.reader;
     if(!reader)return;
     NSSize s=[self convertSizeToBacking:self.bounds.size];
-    BOOL suspended=self.window.miniaturized||!(self.window.occlusionState&NSWindowOcclusionStateVisible);
+    BOOL suspended=self.suspended;
     atomic_store(&reader->_background,suspended);
-    if (!suspended&&self.last)[self drawFrame];
+    if(suspended)_presented=NO;
+    else [self updateDrawable];
     ShinkiEmuInputEvent in={.kind=ShinkiEmuINPUT_WINDOW,.window={MAX(1,s.width),MAX(1,s.height),self.window.backingScaleFactor?:1,self.window.keyWindow,suspended}};
     [reader queueEvent:in physical:nil logical:nil];
 }
@@ -320,22 +362,39 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
 }
 
 @implementation Reader
+- (instancetype)init {
+    if((self=[super init])){
+        _activity=[NSCondition new];
+        _events=[NSMutableArray new];
+    }
+    return self;
+}
+- (void)noteActivity {
+    [_activity lock];
+    _activeUntil=CACurrentMediaTime()+1;
+    [_activity signal];
+    [_activity unlock];
+}
 - (void)queueEvent:(ShinkiEmuInputEvent)input physical:(NSString*)physical logical:(NSString*)logical {
     if(atomic_load(&_engine.stopping))return;
-    @synchronized(self.events){
-        BOOL move=input.kind==ShinkiEmuINPUT_POINTER_MOVE;
-        if(move&&[self.events.lastObject[3] boolValue])[self.events removeLastObject];
-        if(self.events.count>1024 && move)return;
+    [_activity lock];
+    BOOL move=input.kind==ShinkiEmuINPUT_POINTER_MOVE;
+    if(move&&[self.events.lastObject[3] boolValue])[self.events removeLastObject];
+    if(!move||self.events.count<=1024){
         [self.events addObject:@[[NSData dataWithBytes:&input length:sizeof input],physical?:@"",logical?:@"",@(move)]];
+        [_activity signal];
     }
+    [_activity unlock];
 }
 - (int)deliver {
     NSArray *batch=nil;
-    @synchronized(self.events){
-        if(!self.events.count)return 0;
+    [_activity lock];
+    if(self.events.count){
         batch=self.events.copy;
         [self.events removeAllObjects];
+        _activeUntil=CACurrentMediaTime()+1;
     }
+    [_activity unlock];
     for(NSArray *item in batch){
         ShinkiEmuInputEvent ev;
         [item[0] getBytes:&ev length:sizeof ev];
@@ -347,6 +406,7 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
 - (void)stop {
     if(self.done)return;
     atomic_store(&_engine.stopping,true);
+    [self noteActivity];
     if(self.modal)[NSApp abortModal];
     self.window.title=@"正在结束游戏…";
 }
@@ -358,7 +418,10 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
     return NSTerminateLater;
 }
 - (void)windowDidResize:(NSNotification*)n {[self.view signalWindow];}
+- (void)windowDidChangeBackingProperties:(NSNotification*)n {[self.view signalWindow];}
 - (void)windowDidChangeOcclusionState:(NSNotification*)n {[self.view signalWindow];}
+- (void)windowDidMiniaturize:(NSNotification*)n {[self.view signalWindow];}
+- (void)windowDidDeminiaturize:(NSNotification*)n {[self.view signalWindow];}
 - (void)windowDidBecomeKey:(NSNotification*)n {[self.view signalWindow];}
 - (void)windowDidResignKey:(NSNotification*)n {
     if(self.view.controlHeld){self.view.controlHeld=NO;[self.view key:@"ControlLeft" down:NO repeating:NO];}
@@ -371,6 +434,25 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
     });
 }
 - (void)menuKey:(NSMenuItem*)item {[self tap:item.representedObject];}
+// The core runs its own clock. Slow only host polling after one quiet second.
+// Input, new pixels, window changes and cancellation wake the longer wait.
+- (void)waitForFrame:(BOOL)got {
+    [_activity lock];
+    BOOL hidden=atomic_load(&_background);
+    if(hidden||(got&&CACurrentMediaTime()>=_activeUntil)){
+        if(!self.events.count&&!atomic_load(&_engine.stopping))
+            [_activity waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:hidden?0.12:1.0/30]];
+        [_activity unlock];
+    }else{
+        [_activity unlock];
+        [NSThread sleepForTimeInterval:1.0/60];
+    }
+}
+- (int)pollFrame:(ShinkiEmuFrameSurface *)frame started:(BOOL)got {
+    // Acquire the first frame even if already hidden, preserving startup and
+    // timeout behavior. Subsequently only observe session state until visible.
+    return getFrame(&_engine,got&&atomic_load(&_background)?NULL:frame);
+}
 - (void)worker {
     @autoreleasepool{
         int err=prepare(&_engine,self.library.fileSystemRepresentation,self.game.fileSystemRepresentation);
@@ -383,7 +465,7 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
                 if(err)break;
                 if(!atomic_load(&_pendingFrame)){
                     ShinkiEmuFrameSurface f={0};
-                    int status=getFrame(&_engine,&f);
+                    int status=[self pollFrame:&f started:got];
                     if(status==2)break;
                     if(status<0){err=1;break;}
                     if(status==1){
@@ -408,8 +490,8 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
                     }
                     if(!got&&CACurrentMediaTime()-began>45){err=1;break;}
                 }
+                [self waitForFrame:got];
             }
-            [NSThread sleepForTimeInterval:atomic_load(&_background)&&!self.test?0.12:1.0/60];
         }
         BOOL failed=err&&!atomic_load(&_engine.stopping);
         if(finishSession(&_engine))failed=YES;
@@ -455,7 +537,6 @@ static ShinkiEmuStatus onWindow(void *ctx,const ShinkiEmuWindowRequest *q,Shinki
     NSApp.mainMenu=bar;
 }
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
-    self.events=[NSMutableArray new];
     [self setupMenu];
     NSRect screen=NSScreen.mainScreen.visibleFrame;
     double width=floor(MIN(1280,MIN(screen.size.width*.89,(screen.size.height-80)*16/9)));
