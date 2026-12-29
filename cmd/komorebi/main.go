@@ -38,6 +38,7 @@ type App struct {
 	coreErr               string
 	images                map[string]*photo
 	loadingImage          bool
+	pickingImage          *imagePick
 	stamp                 uint64
 	active                *playing
 	testProfile           bool
@@ -138,6 +139,7 @@ func (a *App) navigate(page string) {
 }
 
 func (a *App) openSheet(kind string, g *Game) {
+	a.pickingImage = nil
 	a.sheet = kind
 	a.sheetOpen = true
 	if g != nil {
@@ -193,6 +195,9 @@ func (a *App) switching(g *Game, mode string) {
 }
 
 func (a *App) apply() {
+	if a.pickingImage != nil {
+		return
+	}
 	g := a.lib.game(a.draft.ID)
 	if g == nil {
 		return
@@ -250,6 +255,8 @@ func (a *App) chooseFile(kind string) {
 	case "cover", "hero":
 		opts.Title = "选择本机图片"
 		opts.Filters = []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp"}}}
+		a.pickImage(a.win, kind == "hero", func() ([]string, error) { return mygo.Dialog.Open(opts) })
+		return
 	case "baseArchive", "patch":
 		opts.Title = "选择游戏目录内的 PFS 文件"
 		opts.DefaultPath = a.draft.Folder
@@ -292,17 +299,6 @@ func (a *App) chooseFile(kind string) {
 					return
 				}
 				a.draft.Executable = path
-			default:
-				delete(a.images, path)
-				if a.bitmap(path) == nil {
-					a.message = "无法读取图片，请选择较小的 JPG、PNG 或 WebP"
-					return
-				}
-				if kind == "cover" {
-					a.draft.Cover = path
-				} else {
-					a.draft.Banner = path
-				}
 			}
 		})
 	}()

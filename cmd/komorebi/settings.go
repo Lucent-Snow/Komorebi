@@ -27,10 +27,13 @@ func (a *App) edit(c *ui.Context, s metrics) {
 	ui.Row(c).Padding(5, 25, 20).Gap(26).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Width(165).Gap(10).Children(func() {
 			a.poster(c, g, 165, 247, 11)
-			action(c, "photo", "更换封面", false).OnClick(func() { a.chooseFile("cover") })
-			action(c, "photo", "更换横幅", false).OnClick(func() { a.chooseFile("hero") })
+			action(c, "photo", "更换封面", false).Disabled(a.pickingImage != nil).OnClick(func() { a.chooseFile("cover") })
+			action(c, "photo", "更换横幅", false).Disabled(a.pickingImage != nil).OnClick(func() { a.chooseFile("hero") })
 			if g.Cover != "" || g.Banner != "" {
-				base(c, "恢复默认图片").OnClick(func() { g.Cover = ""; g.Banner = "" }).Children(func() { txt(c, "恢复默认图片", 12.5, 500, palette(c).blue) })
+				base(c, "恢复默认图片").OnClick(func() {
+					a.pickingImage = nil
+					g.Cover, g.Banner = "", ""
+				}).Children(func() { txt(c, "恢复默认图片", 12.5, 500, palette(c).blue) })
 			}
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
@@ -73,8 +76,15 @@ func (a *App) edit(c *ui.Context, s metrics) {
 		})
 	})
 	ui.Row(c).Padding(14, 25).Background(palette(c).ice).Gap(10).Justify(ui.End).Children(func() {
-		action(c, "", "取消", false).OnClick(func() { a.sheet = "detail" })
-		action(c, "check", "保存更改", true).OnClick(a.apply)
+		if a.pickingImage != nil {
+			txt(c, "正在读取图片…", 12.5, 500, palette(c).muted)
+			ui.Spacer(c)
+		}
+		action(c, "", "取消", false).OnClick(func() {
+			a.pickingImage = nil
+			a.sheet = "detail"
+		})
+		action(c, "check", "保存更改", true).Disabled(a.pickingImage != nil).OnClick(a.apply)
 	})
 }
 

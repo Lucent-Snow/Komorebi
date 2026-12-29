@@ -14,6 +14,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) bitmap(path string) *ui.Bitmap {
+	return a.requestImage(path, false, nil)
+}
+
 func TestArtworkSizesAndReuse(t *testing.T) {
 	path := sampleArtwork(t, 1800, 2700)
 	g := &Game{Cover: path, Banner: path}
@@ -184,5 +188,80 @@ func TestArtworkWorker(t *testing.T) {
 	late()
 	if a.images[first].bitmap != nil || a.loadingImage {
 		t.Fatal("worker installed a late result on a closed window")
+	}
+}
+
+func TestImagePickFollowsTheEdit(t *testing.T) {
+	first, second := newGame(Work{Title: "first"}), newGame(Work{Title: "second"})
+	a := newApp(&Library{Version: schema, Games: []*Game{first, second}}, Runtime{Data: t.TempDir()})
+	w := &fakeArtworkWindow{updates: make(chan func(), 1)}
+	path := canonical(sampleArtwork(t, 1024, 512))
+	selectImage := func() ([]string, error) { return []string{path}, nil }
+	a.openSheet("edit", first)
+	a.pickImage(w, false, selectImage)
+	late := w.next(t)
+	a.draft.Title = "unfinished"
+	a.apply()
+	if a.sheet != "edit" || a.pickingImage == nil || first.Title != "first" || a.draft.Cover != "" {
+		t.Fatal("committed or mutated the draft before validation")
+	}
+	a.openSheet("edit", second)
+	a.pickImage(w, true, selectImage)
+	late()
+	if a.pickingImage == nil || a.draft.Cover != "" || a.images[path] != nil {
+		t.Fatal("an old request changed another game")
+	}
+	a.draft.Note = "typed while decoding"
+	w.next(t)()
+	if a.pickingImage != nil || a.draft.Note == "" || a.draft.Banner != path || second.Banner != "" {
+		t.Fatal("failed to merge the banner into the active draft")
+	}
+	if p := a.images[path]; p == nil || !p.wide || p.bitmap == nil || p.releaseAt <= a.stamp {
+		t.Fatal("selected banner was not cached")
+	}
+	a.apply()
+	if second.Banner != path || second.Note != "typed while decoding" || first.Banner != "" {
+		t.Fatal("wrong selection persisted")
+	}
+}
+
+func TestImagePickCancelledOrReopened(t *testing.T) {
+	g := newGame(Work{Title: "book"})
+	g.Cover = "original.png"
+	a := newApp(&Library{Version: schema, Games: []*Game{g}}, Runtime{Data: t.TempDir()})
+	w := &fakeArtworkWindow{updates: make(chan func(), 1)}
+	path := canonical(sampleArtwork(t, 24, 36))
+	selectImage := func() ([]string, error) { return []string{path}, nil }
+	a.openSheet("edit", g)
+	a.pickImage(w, false, selectImage)
+	late := w.next(t)
+	a.openSheet("edit", g)
+	late()
+	if a.draft.Cover != g.Cover || a.pickingImage != nil {
+		t.Fatal("first edit leaked into reopened draft")
+	}
+	a.pickImage(w, false, func() ([]string, error) { return nil, nil })
+	w.next(t)()
+	if a.message != "" || a.draft.Cover != g.Cover || a.pickingImage != nil {
+		t.Fatal("picker cancellation changed the draft")
+	}
+	missing := filepath.Join(t.TempDir(), "missing.png")
+	a.pickImage(w, false, func() ([]string, error) { return []string{missing}, nil })
+	w.next(t)()
+	if a.message == "" || a.draft.Cover != g.Cover || a.pickingImage != nil {
+		t.Fatal("failed selection replaced the original")
+	}
+	a.pickImage(w, false, selectImage)
+	late = w.next(t)
+	a.sheetOpen = false
+	late()
+	if a.draft.Cover != g.Cover || a.images[path] != nil {
+		t.Fatal("late image changed a closed sheet")
+	}
+	a.openSheet("edit", g)
+	a.pickImage(w, false, selectImage)
+	w.next(t)()
+	if a.draft.Cover != path || a.images[path] == nil || g.Cover == path {
+		t.Fatal("cover did not stay in the draft")
 	}
 }

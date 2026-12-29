@@ -87,9 +87,57 @@ type artworkWindow interface {
 	Update(func())
 }
 
-// File selection needs an immediate validation result, as do offscreen renders.
-func (a *App) bitmap(path string) *ui.Bitmap {
-	return a.requestImage(path, false, nil)
+type imagePick struct {
+	gameID string
+	wide   bool
+}
+
+// The picker and the full decode both run off the UI thread. A fresh request
+// identity also distinguishes two edits of the same game.
+func (a *App) pickImage(win artworkWindow, wide bool, choose func() ([]string, error)) {
+	if a.pickingImage != nil || !a.sheetOpen || a.sheet != "edit" {
+		return
+	}
+	pick := &imagePick{gameID: a.draft.ID, wide: wide}
+	a.pickingImage = pick
+	go func() {
+		paths, err := choose()
+		var path string
+		var result *photo
+		if err == nil && len(paths) > 0 && !win.IsDestroyed() {
+			path = canonical(paths[0])
+			result = readPhoto(path, pick.wide)
+		}
+		if win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			if win.IsDestroyed() || a.pickingImage != pick {
+				return
+			}
+			a.pickingImage = nil
+			if !a.sheetOpen || a.sheet != "edit" || a.draft.ID != pick.gameID {
+				return
+			}
+			switch {
+			case err != nil:
+				a.message = err.Error()
+				return
+			case result == nil:
+				return // Picker cancelled.
+			case result.bitmap == nil:
+				a.message = "无法读取图片，请选择已下载且较小的 JPG、PNG 或 WebP"
+				return
+			}
+			result.tick, result.releaseAt = a.stamp, a.stamp+2
+			a.images[path] = result
+			if pick.wide {
+				a.draft.Banner = path
+			} else {
+				a.draft.Cover = path
+			}
+		})
+	}()
 }
 
 func (a *App) requestImage(path string, wide bool, win artworkWindow) *ui.Bitmap {
