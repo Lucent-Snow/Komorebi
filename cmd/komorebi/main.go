@@ -206,7 +206,7 @@ func (a *App) apply() {
 }
 
 func (a *App) askFolder(target string) {
-	if a.busy != "" {
+	if a.busy != "" || a.active != nil {
 		return
 	}
 	opts := mygo.OpenDialogOptions{Parent: a.win, Directory: true, Multiple: target == "", Title: "选择解压后的游戏文件夹", ButtonLabel: "添加游戏", Message: "直接使用原目录，也可以选择存放多款游戏的上级文件夹。"}
@@ -518,12 +518,14 @@ func (a *App) window() {
 	a.win.OnFocus(func() { a.win.Update(a.refresh) })
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if a.active != nil || a.busy != "" {
+			a.cancelScan()
 			e.PreventDefault()
 			a.win.Minimize()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if a.active != nil || a.busy != "" {
+			a.cancelScan()
 			e.PreventDefault()
 			a.show()
 			a.win.Update(func() { a.message = "请先退出游戏或等待当前操作完成" })

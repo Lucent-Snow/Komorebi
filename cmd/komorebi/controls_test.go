@@ -1,0 +1,73 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestWineRegionAndScanControls(t *testing.T) {
+	dir := t.TempDir()
+	g := newGame(works[0])
+	g.Folder, g.Mode = dir, wine
+	g.Executable = put(t, dir, strings.Repeat("Windbell_", 15)+"jp.exe", "MZ")
+	bin := put(t, dir, "wine", "fixture")
+	if err := os.Chmod(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(&Library{Version: schema, Games: []*Game{g}, WinePath: bin}, Runtime{Data: dir})
+	tt := ui.NewTester(a.view, 920, 625)
+	check := func(name string) {
+		t.Helper()
+		if b, ok := tt.Find(name); !ok || b.X < 0 || b.Y < 0 || b.H < 24 || b.X+b.W > 920 || b.Y+b.H > 625 {
+			t.Fatalf("%s is clipped: %+v", name, b)
+		}
+	}
+	tt.Frame()
+	check("开始游戏 · " + g.Title)
+	navClick(t, tt, "开始游戏 · "+g.Title)
+	check("确认启动")
+	check("更换主程序")
+	navClick(t, tt, "更换主程序")
+	check("保存更改")
+	navClick(t, tt, "Wine 区域 · 日语")
+	if g.WineLocale != "" || a.draft.localeName() != "日语" {
+		t.Fatal("locale leaked from the draft")
+	}
+	navClick(t, tt, "保存更改")
+	l, err := loadLibrary(dir)
+	if err != nil || l.game(g.ID).wineLocale() != "ja_JP.UTF-8" {
+		t.Fatal("locale not saved", err)
+	}
+	navClick(t, tt, "关闭")
+	navClick(t, tt, "开始游戏 · "+g.Title)
+	if a.sheet != "confirm" || !a.sheetOpen || a.active != nil {
+		t.Fatal("missing explicit launch confirmation")
+	}
+	navClick(t, tt, "取消")
+	job := a.beginScan()
+	a.scanProgress(job, 99, 200)
+	tt.Frame()
+	navClick(t, tt, "取消识别")
+	if job.ctx.Err() == nil || a.canCancelScan() {
+		t.Fatal("cancel button did not cancel the scan")
+	}
+	a.finishScan(job, Scan{}, "")
+	if a.busy != "" || len(a.lib.Games) != 1 {
+		t.Fatal("cancellation damaged the library")
+	}
+}
+
+func TestFirstRowAtShortHeights(t *testing.T) {
+	for _, w := range []float32{920, 930, 1100, 1128, 1185, 1330, 1440, 1720} {
+		a := navigationFixture(t)
+		tt := ui.NewTester(a.view, int(w), 625)
+		tt.Frame()
+		b, ok := tt.Find("关联目录 · " + a.lib.Games[0].Title)
+		if !ok || b.Y+b.H > 621 {
+			t.Errorf("%g×625: first row action outside shelf: %+v", w, b)
+		}
+	}
+}

@@ -11,14 +11,19 @@ import (
 )
 
 func (a *App) welcome(c *ui.Context, s metrics) {
-	ui.Column(c).Height(s.h-116).Radius(19).Gradient(palette(c).navTop, palette(c).navBottom, 148).Clip().Center().Children(func() {
-		ui.Image(c, palette(c).scene).Size(s.main, s.main*280/230).Absolute().Left(0).Bottom(-s.main * .23).Opacity(.8)
-		ui.Column(c).AlignItems(ui.Center).Gap(12).ZIndex(2).Translate(0, -s.h*.10).Children(func() {
+	h := s.h - s.toolbarHeight() - 46
+	ui.Column(c).Height(h).Radius(19).Gradient(palette(c).navTop, palette(c).navBottom, 148).Clip().Center().Children(func() {
+		ui.Image(c, palette(c).scene).Size(s.main, s.main*280/230).Absolute().Left(0).Bottom(-s.main * .23).Opacity(.95).PassThrough()
+		p := palette(c)
+		place(ui.Box(c)).LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: p.navTop, At: 0}, {Color: p.navTop.Alpha(.96), At: .43}, {Color: p.navTop.Alpha(.80), At: .60}, {Color: p.navTop.Alpha(0), At: .83},
+		}}).PassThrough()
+		ui.Column(c).AlignItems(ui.Center).Gap(12).ZIndex(2).Translate(0, -h*.14).Children(func() {
 			ui.Image(c, markArt).Size(63, 63)
 			txt(c, "第一部作品，从这里开始", 27, 680, palette(c).ink)
 			txt(c, "拖入解压后的游戏文件夹，或选择 Mac 上的游戏目录。", 14, 490, palette(c).body)
-			action(c, "folder", "选择游戏文件夹", true).Height(41).Margin(12, 0, 0).OnClick(func() { a.askFolder("") })
-			txt(c, "直接使用原文件，无需再拷贝一份。", 12.5, 440, palette(c).muted).Margin(4, 0, 0)
+			action(c, "folder", "选择游戏文件夹", true).Height(41).Margin(12, 0, 0).Disabled(a.busy != "").OnClick(func() { a.askFolder("") })
+			txt(c, "游戏保留在原目录，移除书架条目不会删除文件。", 12.5, 440, palette(c).body).Margin(4, 0, 0)
 		})
 	})
 }
@@ -51,6 +56,8 @@ func (a *App) empty(c *ui.Context, s metrics) {
 		txt(c, desc, 13.6, 470, palette(c).muted)
 		if a.query != "" {
 			action(c, "", "清空搜索", false).Margin(10, 0, 0).OnClick(func() { a.query = "" })
+		} else if a.page == "library" && a.lib.InstalledOnly {
+			action(c, "", "查看全部作品", false).Margin(10, 0, 0).OnClick(func() { a.lib.InstalledOnly = false; a.persist() })
 		} else if name == "folder" {
 			action(c, "add", "添加游戏", true).Margin(10, 0, 0).OnClick(func() { a.askFolder("") })
 		} else {
@@ -217,7 +224,9 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 			ui.Spacer(c)
 			ui.Row(c).Gap(10).Children(func() {
 				a.play(c, g, 39)
-				if g.Folder != "" {
+				if a.scanning() {
+					action(c, "close", "取消识别", false).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
+				} else if g.Folder != "" {
 					action(c, "link", "重新关联", false).Height(38).Disabled(a.active != nil || a.busy != "").OnClick(func() { a.askFolder(g.ID) })
 				}
 				if g.Folder != "" || directory(filepath.Join(a.rt.Data, "Backups", g.ID)) {
@@ -281,9 +290,15 @@ func (a *App) saveMenu(m *ui.Menu, g *Game) {
 func (a *App) confirmDialog(c *ui.Context, g *Game) {
 	a.modalTop(c, "通过 Wine 启动")
 	ui.Column(c).Padding(2, 25, 24).Gap(15).Children(func() {
-		ui.Text(c, "请确认这是你信任的游戏主程序。可在「编辑资料」中更改。").FontSize(14).TextColor(palette(c).body)
-		ui.Text(c, g.Executable).FontSize(12).TextColor(palette(c).muted).MaxLines(3)
+		ui.Text(c, "请确认这是你信任的游戏主程序。").FontSize(14).TextColor(palette(c).body)
+		ui.Column(c).Padding(12).Radius(10).Background(palette(c).ice).Gap(5).Children(func() {
+			txt(c, filepath.Base(g.Executable), 14, 620, palette(c).ink).TruncateMiddle().Tooltip(g.Executable)
+			txt(c, shortPath(g.wineFolder()), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(g.wineFolder())
+			txt(c, "Wine 区域 · "+g.localeName(), 12.5, 500, palette(c).body)
+		})
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
+			action(c, "edit", "更换主程序", false).OnClick(func() { a.openSheet("edit", g) })
+			ui.Spacer(c)
 			action(c, "", "取消", false).OnClick(func() { a.sheetOpen = false })
 			action(c, "play", "确认启动", true).OnClick(func() { a.launch(g, true) })
 		})

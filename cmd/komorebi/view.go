@@ -36,9 +36,29 @@ func dimensions(width, height float32, compact bool) metrics {
 	if !compact && s.main >= 890 && s.main < 1070 {
 		s.cols = 5
 	}
+	// A wide but short window can otherwise fit four very tall covers yet
+	// crop their launch buttons. Add a column before shrinking the hero.
+	if height < 750 {
+		maxCard := max(154, (height-368)/1.5)
+		if compact {
+			maxCard = min(142, maxCard)
+		}
+		s.cols = max(s.cols, int(math.Ceil(float64((s.main+s.gap)/(maxCard+s.gap)))))
+	}
 	s.card = (s.main - float32(s.cols-1)*s.gap) / float32(s.cols)
 	s.hero = min(350, max(230, min(s.main*.307, height*.38)))
+	if height < 750 {
+		// Leave room for first-row captions and the quick actions.
+		s.hero = min(s.hero, max(188, height-s.card*1.5-188))
+	}
 	return s
+}
+
+func (s metrics) toolbarHeight() float32 {
+	if s.h < 750 {
+		return 65
+	}
+	return 79
 }
 
 func (a *App) view(c *ui.Context) {
@@ -121,7 +141,7 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 
 func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 	p := palette(c)
-	ui.Row(c).Height(79).Shrink(0).PaddingX(s.pad).Gap(12).DragWindow().Children(func() {
+	ui.Row(c).Height(s.toolbarHeight()).Shrink(0).PaddingX(s.pad).Gap(12).DragWindow().Children(func() {
 		txt(c, a.title(), 25, 710, p.ink).LetterSpacing(.4)
 		ui.Spacer(c)
 		scoped := a.page != "library" || a.lib.InstalledOnly
@@ -163,17 +183,22 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 				})
 			}
 		})
+		if a.scanning() {
+			txt(c, a.busy, 13, 520, p.body).Role(ui.RoleStatus)
+			ico(c, "close", "取消识别", 16, p.muted).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
+			return
+		}
 		label := "添加游戏"
 		if a.busy != "" {
 			label = a.busy
 		}
-		action(c, "add", label, false).Height(37).KeyShortcuts(ui.Cmd, ui.KeyO).Tooltip("选择游戏文件夹  ⌘O").Disabled(a.busy != "").OnClick(func() { a.askFolder("") })
+		action(c, "add", label, false).Height(37).KeyShortcuts(ui.Cmd, ui.KeyO).Tooltip("选择游戏文件夹  ⌘O").Disabled(a.busy != "" || a.active != nil).OnClick(func() { a.askFolder("") })
 	})
 }
 
 func (a *App) shelfHeader(c *ui.Context, s metrics, n int) {
 	h := float32(73)
-	if a.page != "library" || a.query != "" {
+	if a.page != "library" || a.query != "" || s.h < 750 {
 		h = 54
 	}
 	ui.Row(c).Height(h).Gap(10).Shrink(0).Children(func() {

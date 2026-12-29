@@ -176,7 +176,7 @@ func (a *App) hero(c *ui.Context, s metrics, g *Game) {
 			head.OnClick(func() { a.openSheet("detail", g) }).Children(func() {
 				ui.Text(c, g.Title).FontSize(title).FontWeight(690).LineHeight(1.16).TextColor(fg).MaxLines(2).MaxWidth(width)
 			})
-			if g.Original != "" && g.Original != g.Title {
+			if s.hero >= 210 && g.Original != "" && g.Original != g.Title {
 				txt(c, g.Original, 13.3, 480, p.body).LetterSpacing(.7).Margin(5, 0, 0).MaxWidth(width).Tooltip(g.Original)
 			}
 			if g.Brand != "" || g.Year != "" || g.Last > 0 {

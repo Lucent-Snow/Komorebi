@@ -49,6 +49,23 @@ func (a *App) edit(c *ui.Context, s metrics) {
 						txt(c, filepath.Base(g.Executable), 12.5, 480, palette(c).muted).Tooltip(g.Executable).Shrink(1)
 					}
 				})
+				if g.Executable != "" {
+					ui.Row(c).Gap(7).Children(func() {
+						txt(c, "Wine 区域", 12.5, 540, palette(c).body).Tooltip("启动时使用的语言环境。实际显示的语言取决于游戏版本。")
+						for _, option := range wineLocales {
+							selected := g.localeName() == option.Label
+							b := base(c, "Wine 区域 · "+option.Label).PaddingX(11).Height(30).Radius(8).Role(ui.RoleRadio).Checked(selected)
+							fg := palette(c).body
+							if selected {
+								b.Background(palette(c).sky)
+								fg = palette(c).blue
+							} else if b.Hovered() {
+								b.Background(palette(c).ice)
+							}
+							b.OnClick(func() { g.WineLocale = option.Value }).Children(func() { txt(c, option.Label, 13, 530, fg) })
+						}
+					})
+				}
 			}
 			if g.Banner != "" {
 				txt(c, "横幅   "+filepath.Base(g.Banner), 12.4, 470, palette(c).muted).Tooltip(g.Banner)
@@ -59,6 +76,15 @@ func (a *App) edit(c *ui.Context, s metrics) {
 		action(c, "", "取消", false).OnClick(func() { a.sheet = "detail" })
 		action(c, "check", "保存更改", true).OnClick(a.apply)
 	})
+}
+
+func (g *Game) localeName() string {
+	for _, option := range wineLocales {
+		if g.Alternate == "" && option.Value == g.WineLocale {
+			return option.Label
+		}
+	}
+	return wineLocales[0].Label
 }
 
 func (a *App) preference(c *ui.Context, name string, value *bool) {
