@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Lucent-Snow/Komorebi/internal/playtest"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -42,10 +41,12 @@ type App struct {
 }
 
 type playing struct {
-	ID, Mode string
-	Since    time.Time
-	PID      int
-	Hidden   bool
+	ID, Mode    string
+	Since       time.Time
+	PID         int
+	Hidden      bool
+	stopWaiting func()
+	unconfirmed bool
 }
 
 func newApp(l *Library, r Runtime) *App {
@@ -433,69 +434,7 @@ func (a *App) launch(g *Game, confirmed bool) {
 		a.openSheet("confirm", g)
 		return
 	}
-	game := *g
-	bin := a.lib.WinePath
-	var trial playtest.Session
-	if a.testProfile {
-		var err error
-		trial, err = playtest.Start(a.rt.Data, game.ID, game.Folder, game.Mode, game.DoubleResolution, game.ExtraArchive != "")
-		if err != nil {
-			a.message = err.Error()
-			return
-		}
-	}
-	a.busy = "正在启动…"
-	a.sheetOpen = false
-	go func() {
-		cmd, err := a.rt.command(game, bin)
-		if err == nil {
-			err = cmd.Start()
-		}
-		if err != nil {
-			if a.testProfile {
-				err = errors.Join(err, trial.Finish(a.rt.Data, false))
-			}
-			a.win.Update(func() { a.busy = ""; a.message = "启动失败 · " + err.Error() })
-			return
-		}
-		start := time.Now()
-		playing := &playing{game.ID, game.Mode, start, cmd.Process.Pid, false}
-		a.win.Update(func() {
-			a.busy = ""
-			a.active = playing
-			if a.lib.Minimize {
-				playing.Hidden = true
-				a.win.Minimize()
-			}
-		})
-		waitErr := cmd.Wait()
-		duration := time.Since(start)
-		var recordErr error
-		if a.testProfile {
-			recordErr = trial.Finish(a.rt.Data, true)
-		}
-		a.win.Update(func() {
-			a.active = nil
-			if playing.Hidden {
-				a.show()
-			}
-			if recordErr != nil {
-				a.message = recordErr.Error()
-				return
-			}
-			if waitErr != nil && duration < 10*time.Second {
-				a.message = "启动未成功，请检查游戏版本或运行环境"
-				return
-			}
-			if waitErr != nil {
-				a.message = "游戏意外结束，已记录本次时长"
-			} else {
-				a.message = "本次游玩 " + clockText(int64(duration.Seconds()))
-			}
-			a.lib.finish(game.ID, game.Mode, start, duration)
-			a.persist()
-		})
-	}()
+	a.beginGame(*g)
 }
 
 func (a *App) window() {
@@ -517,14 +456,14 @@ func (a *App) window() {
 	})
 	a.win.OnFocus(func() { a.win.Update(a.refresh) })
 	a.win.OnClose(func(e *mygo.CloseEvent) {
-		if a.active != nil || a.busy != "" {
+		if a.mustWait() {
 			a.cancelScan()
 			e.PreventDefault()
 			a.win.Minimize()
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		if a.active != nil || a.busy != "" {
+		if a.mustWait() {
 			a.cancelScan()
 			e.PreventDefault()
 			a.show()

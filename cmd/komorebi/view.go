@@ -183,6 +183,17 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 				})
 			}
 		})
+		if session := a.active; session != nil {
+			switch {
+			case session.unconfirmed:
+				action(c, "check", "确认已退出", false).Tooltip("请先自行确认游戏已退出。此操作只解锁书架，不会补记游玩时长或实测证据。").OnClick(func() { a.active = nil })
+				return
+			case session.stopWaiting != nil:
+				txt(c, "等待 Wine 退出", 13, 520, p.body).Role(ui.RoleStatus)
+				ico(c, "close", "停止等待", 16, p.muted).Tooltip("只停止检查，不会关闭游戏").OnClick(session.stopWaiting)
+				return
+			}
+		}
 		if a.scanning() {
 			txt(c, a.busy, 13, 520, p.body).Role(ui.RoleStatus)
 			ico(c, "close", "取消识别", 16, p.muted).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)

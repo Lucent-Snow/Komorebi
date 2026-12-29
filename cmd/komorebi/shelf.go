@@ -17,6 +17,11 @@ func (a *App) shelfAction(g *Game) shelfAction {
 	switch {
 	case a.active != nil && a.active.ID == g.ID:
 		act.label, act.icon, act.route, act.running = "运行中", "screen", g.modeTitle(a.active.Mode), true
+		if a.active.unconfirmed {
+			act.label = "待确认退出"
+		} else if a.active.stopWaiting != nil {
+			act.label = "等待退出"
+		}
 	case !a.ready[g.ID]:
 		act.label, act.icon, act.route = "关联目录", "link", "待关联"
 	case g.Last > 0:
