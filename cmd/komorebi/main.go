@@ -50,6 +50,7 @@ type playing struct {
 	Hidden      bool
 	stopWaiting func()
 	unconfirmed bool
+	trial       playtest.Session
 }
 
 func newApp(l *Library, r Runtime) *App {
@@ -510,7 +511,9 @@ func (a *App) window() {
 	title := "木漏日 · Komorebi"
 	if a.testProfile {
 		title = "木漏日 · 实测副本 " + filepath.Base(filepath.Dir(a.rt.Data))
-		a.message = "实测副本 · 请选择启动路线，使用新存档位"
+		if a.active == nil {
+			a.message = "实测副本 · 请选择启动路线，使用新存档位"
+		}
 	}
 	a.win = mygo.NewWindow(mygo.WindowOptions{Title: title, Width: 1230, Height: 818, MinWidth: 920, MinHeight: 625, TitleBarStyle: mygo.TitleBarHidden, TrafficLightPosition: &mygo.Point{X: 19, Y: 17}, StateKey: "library-v1", Content: ui.View(a.view)})
 	a.win.OnFileDrop(func(e *mygo.FileDropEvent) {
@@ -622,11 +625,15 @@ func main() {
 		fmt.Printf("作品 %d\n", len(l.Games))
 		return
 	}
+	var pending playtest.Session
 	if err == nil && *trial {
 		if len(l.Games) != 1 {
 			err = errors.New(fixedTrial)
 		} else {
 			err = rt.validateTrial(*l.Games[0])
+			if err == nil {
+				pending, err = playtest.Pending(rt.Data, l.Games[0].ID)
+			}
 		}
 	}
 	if err != nil {
@@ -637,6 +644,7 @@ func main() {
 	} else {
 		a := newWindowApp(l, rt)
 		a.testProfile = *trial
+		a.restorePending(pending)
 		mygo.App.OnSecondInstance(func([]string, string) { a.show() })
 		mygo.App.WhenReady(a.window)
 	}

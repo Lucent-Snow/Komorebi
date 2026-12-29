@@ -127,8 +127,9 @@ func TestWineWaitKeepsExitStatus(t *testing.T) {
 	if err := failed.Run(); err == nil || failed.ProcessState == nil {
 		t.Fatal("expected an unsuccessful process")
 	}
-	if elapsed, err := r.waitForWine(ctx, g, failed, true, nil); err != nil || elapsed != 0 {
-		t.Fatal("waited after a failed launch", elapsed, err)
+	cmd.ProcessState = failed.ProcessState
+	if _, err := r.waitForWine(ctx, g, cmd, true, nil); !errors.As(err, &exit) || exit.ExitCode() != 47 || cmd.ProcessState.Success() {
+		t.Fatal("skipped the observer or replaced a failed launch status", err)
 	}
 }
 

@@ -119,6 +119,7 @@ type Library struct {
 	Featured      string `json:",omitempty"`
 	Pinned        string `json:",omitempty"`
 	WinePath      string `json:",omitempty"`
+	PendingWine   string `json:",omitempty"`
 	Sort          int    `json:",omitempty"`
 	List          bool   `json:",omitempty"`
 	Night         bool   `json:",omitempty"`
@@ -192,6 +193,9 @@ func (l *Library) valid() error {
 	}
 	if l.Sort < 0 || l.Sort >= len(sorts) {
 		l.Sort = 0
+	}
+	if !ids[l.PendingWine] {
+		l.PendingWine = ""
 	}
 	return nil
 }

@@ -13,8 +13,8 @@ import (
 
 var errWineWaitUnavailable = errors.New("无法确认实测副本的 Wine 前缀或同目录的 wineserver")
 
-// waitForWine is called after cmd.Wait. A successful launcher may have handed
-// the game off to another Windows process. Never wait on a shared prefix.
+// waitForWine is called after cmd.Wait. Even a failed launcher may have
+// handed the game off to another Windows process. Never wait on a shared prefix.
 // The returned interval includes Wine's idle shutdown delay, not just play time.
 func (r Runtime) waitForWine(ctx context.Context, g Game, cmd *exec.Cmd, testProfile bool, onWaiting func()) (time.Duration, error) {
 	if !testProfile || g.Mode != wine {
@@ -22,9 +22,6 @@ func (r Runtime) waitForWine(ctx context.Context, g Game, cmd *exec.Cmd, testPro
 	}
 	if cmd == nil || cmd.ProcessState == nil {
 		return 0, errWineWaitUnavailable
-	}
-	if !cmd.ProcessState.Success() {
-		return 0, nil // The caller retains the original launch error.
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err

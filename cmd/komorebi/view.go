@@ -200,7 +200,7 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 		if session := a.active; session != nil {
 			switch {
 			case session.unconfirmed:
-				action(c, "check", "确认已退出", false).Tooltip("请先自行确认游戏已退出。此操作只解锁书架，不会补记游玩时长或实测证据。").OnClick(func() { a.active = nil })
+				action(c, "check", "确认已退出", false).Tooltip("请先自行确认游戏已退出。此操作只解锁书架，不会补记游玩时长或实测证据。").OnClick(func() { a.acknowledgeExit(session) })
 				return
 			case session.stopWaiting != nil:
 				txt(c, "等待 Wine 退出", 13, 520, p.body).Role(ui.RoleStatus)

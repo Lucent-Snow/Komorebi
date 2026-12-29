@@ -345,6 +345,38 @@ func checkSaves(folder string) error {
 // and exit callbacks so checking and replacing the latest run is one operation.
 var sessionMu sync.Mutex
 
+// Pending is consulted on reopening a test shelf. Checking both routes keeps
+// a still-running Wine child from racing a native launch or a save backup.
+func Pending(profile, gameID string) (Session, error) {
+	sessionMu.Lock()
+	defer sessionMu.Unlock()
+	dir, err := checkProfile(profile, gameID)
+	if err != nil {
+		return Session{}, err
+	}
+	return pendingLocked(dir, gameID)
+}
+
+func pendingLocked(dir, gameID string) (Session, error) {
+	for _, route := range []string{"native", "wine"} {
+		if _, err := os.Lstat(filepath.Join(dir, "profile", route+".json")); os.IsNotExist(err) {
+			continue
+		}
+		s, err := readSession(dir, gameID, route)
+		if err != nil {
+			return Session{}, err
+		}
+		switch s.State {
+		case "running":
+			return s, nil
+		case "ended", "failed", "interrupted":
+		default:
+			return Session{}, errors.New("无法确认上次实测状态，请重新建立副本")
+		}
+	}
+	return Session{}, nil
+}
+
 // Start is called only by an explicitly opened test profile. Store each
 // route separately so a Wine comparison cannot overwrite the native record.
 func Start(profile, gameID, folder, mode string, double, extra bool) (Session, error) {
@@ -371,6 +403,11 @@ func Start(profile, gameID, folder, mode string, double, extra bool) (Session, e
 	}
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
+	if pending, err := pendingLocked(dir, gameID); err != nil {
+		return Session{}, err
+	} else if pending.State == "running" {
+		return Session{}, errors.New("请先确认上次启动的游戏已经退出")
+	}
 	if err := s.save(profile); err != nil {
 		return Session{}, err
 	}
@@ -396,6 +433,18 @@ func (s Session) save(profile string) error {
 }
 
 func (s Session) Finish(profile string, started bool) error {
+	if started {
+		return s.close(profile, "ended")
+	}
+	return s.close(profile, "failed")
+}
+
+// A manual unlock after an interruption is never reporting evidence.
+func (s Session) Acknowledge(profile string) error {
+	return s.close(profile, "interrupted")
+}
+
+func (s Session) close(profile, state string) error {
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
 	dir, err := checkProfile(profile, s.GameID)
@@ -403,14 +452,10 @@ func (s Session) Finish(profile string, started bool) error {
 		return err
 	}
 	latest, err := readSession(dir, s.GameID, s.Route)
-	if err != nil || s.RunID == "" || s.State != "running" || latest != s {
+	if err != nil || s.RunID == "" && state != "interrupted" || s.State != "running" || latest != s {
 		return errors.New("启动记录已更改，无法写入本次退出结果")
 	}
-	if started {
-		s.State = "ended"
-	} else {
-		s.State = "failed"
-	}
+	s.State = state
 	return s.save(profile)
 }
 

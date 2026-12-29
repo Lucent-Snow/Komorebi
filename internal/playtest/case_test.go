@@ -91,7 +91,26 @@ func TestOnlyLatestLaunchCanFinish(t *testing.T) {
 		}
 		return s
 	}
-	first, latest := run(), run() // Same settings, relaunched after an interruption.
+	first := run()
+	if _, err := Start(profile, c.GameID, game, "wine", false, false); err == nil {
+		t.Fatal("started a second route while a process could still be active")
+	}
+	if _, err := Start(profile, c.GameID, game, "core", false, false); err == nil {
+		t.Fatal("replaced an unfinished session")
+	}
+	if pending, err := Pending(profile, c.GameID); err != nil || pending != first {
+		t.Fatal(pending, err)
+	}
+	if err := first.Acknowledge(profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Evidence(repo, id, "native"); err == nil {
+		t.Fatal("manual unlock produced evidence")
+	}
+	latest := run()
+	if err := first.Acknowledge(profile); err == nil {
+		t.Fatal("acknowledged a different session")
+	}
 	if err := first.Finish(profile, true); err == nil {
 		t.Error("stale exit replaced a newer start")
 	}
@@ -264,9 +283,16 @@ func TestReplacedProfileAndEvidence(t *testing.T) {
 	if err := s.Finish(profile, true); err != nil {
 		t.Fatal(err)
 	}
-	replaceWithLink(t, filepath.Join(profile, "wine.json"))
+	record := filepath.Join(profile, "wine.json")
+	original := replaceWithLink(t, record)
 	if _, _, err := Evidence(repo, id, "wine"); err == nil {
 		t.Error("used an external session as evidence")
+	}
+	if _, err := Start(profile, c.GameID, game, "core", false, false); err == nil {
+		t.Error("started without checking the other route")
+	}
+	if err := os.Rename(original, record); err != nil {
+		t.Fatal(err)
 	}
 	s, err = Start(profile, c.GameID, game, "core", false, false)
 	if err != nil {
