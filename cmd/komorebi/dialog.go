@@ -68,6 +68,7 @@ func (a *App) empty(c *ui.Context, s metrics) {
 
 func (a *App) dialogs(c *ui.Context, s metrics) {
 	ui.DialogBase(c, &a.sheetOpen, func(backdrop, panel ui.Element) {
+		sheetMotion(c, backdrop, panel)
 		backdrop.Background(ui.RGBA(13, 31, 59, .30))
 		g := a.lib.game(a.selected)
 		w := float32(710)

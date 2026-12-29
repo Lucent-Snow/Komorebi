@@ -78,7 +78,7 @@ func ico(c *ui.Context, name, label string, size float32, fg ui.Color) ui.Elemen
 	if b.Pressed() {
 		b.Background(palette(c).sky)
 	}
-	return b.Children(func() { icon(c, name, size, fg) })
+	return b.Transition(tint).Children(func() { iconFeedback(b, icon(c, name, size, fg)) })
 }
 
 func action(c *ui.Context, name, label string, primary bool) ui.Element {
@@ -103,9 +103,9 @@ func action(c *ui.Context, name, label string, primary bool) ui.Element {
 			b.Background(palette(c).sky)
 		}
 	}
-	return b.Children(func() {
+	return b.Transition(tint).Children(func() {
 		if name != "" {
-			icon(c, name, 16, fg)
+			iconFeedback(b, icon(c, name, 16, fg))
 		}
 		txt(c, label, 13.2, 550, fg)
 	})

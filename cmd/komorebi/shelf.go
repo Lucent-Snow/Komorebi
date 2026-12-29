@@ -64,7 +64,7 @@ func (a *App) play(c *ui.Context, g *Game, h float32) {
 			b.Background(ui.RGBA(0, 40, 130, .28))
 		}
 		b.OnClick(func() { a.startFromShelf(g) }).Children(func() {
-			icon(c, act.icon, 17.5, fg)
+			iconFeedback(b, icon(c, act.icon, 17.5, fg))
 			txt(c, act.label, 15, 610, fg)
 		})
 		if len(choices) > 1 && a.ready[g.ID] {
@@ -103,18 +103,24 @@ func (a *App) heart(c *ui.Context, g *Game, size float32, round bool) ui.Element
 		color = palette(c).coral
 		b.Background(palette(c).blush)
 	}
-	return b.OnClick(func() { a.favorite(g) }).Children(func() { icon(c, name, size*.47, color) })
+	return b.OnClick(func() { a.favorite(g) }).Children(func() {
+		iconFeedback(b, icon(c, name, size*.47, color))
+	})
 }
 
 // Fade the illustration from its actual left edge, including in dark mode.
 // The foreground stays readable over either light or dark user artwork.
-func (a *App) heroArt(c *ui.Context, s metrics, g *Game) {
+func (a *App) heroArt(c *ui.Context, s metrics, g *Game, hover bool) {
 	p := palette(c)
 	bg := p.navTop
 	start, end := float32(.34), float32(.76)
 	banner := a.art(g, true)
+	pose := ui.Pose{}
+	if hover {
+		pose.Scale = 1.025
+	}
 	if banner != nil {
-		place(ui.Image(c, banner)).Fit(ui.Cover)
+		place(ui.Image(c, banner)).Fit(ui.Cover).AnimatePose(pose, drift)
 		if g.Alternate != "" && g.Banner == "" {
 			end = .65
 		}
@@ -122,7 +128,8 @@ func (a *App) heroArt(c *ui.Context, s metrics, g *Game) {
 		w := min(s.main*.59, s.hero*1.78)
 		start = 1 - w/s.main
 		end = start + (1-start)*.48
-		ui.Image(c, p.scene).Size(w, w*280/230).Absolute().Right(0).Top(-w * .215)
+		ui.Image(c, p.scene).Size(w, w*280/230).Absolute().Right(0).Top(-w*.215).
+			AnimatePose(pose, drift).ContentTransition(ui.ContentTransition{Animation: &drift})
 	}
 	place(ui.Box(c)).LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 		{Color: p.face, At: 0},
@@ -151,7 +158,7 @@ func (a *App) hero(c *ui.Context, s metrics, g *Game) {
 	}
 	box := ui.Box(c.Key("hero-"+g.ID)).Width(s.main).Height(s.hero).Shrink(0).Radius(19).Background(p.sky).Shadow(0, 5, 19, 0, ui.RGBA(54, 89, 143, .08)).Clip()
 	box.Children(func() {
-		a.heroArt(c, s, g)
+		a.heroArt(c, s, g, box.Hovered())
 		ui.Column(c).FillHeight().ZIndex(2).Width(width).Margin(0, 0, 0, left).Justify(ui.Center).AlignItems(ui.Start).Children(func() {
 			ui.Row(c).Gap(7).Margin(0, 0, s.hero*.043).Children(func() {
 				label, symbol := "本机游戏", "sun"
@@ -364,8 +371,8 @@ func (a *App) quickAction(c *ui.Context, g *Game, act shelfAction) ui.Element {
 	if b.Pressed() {
 		bg = ui.Hex("#1655B7")
 	}
-	return b.Background(bg).OnClick(func() { a.startFromShelf(g) }).Children(func() {
-		icon(c, act.icon, 17, fg)
+	return b.Background(bg).Transition(tint).OnClick(func() { a.startFromShelf(g) }).Children(func() {
+		iconFeedback(b, icon(c, act.icon, 17, fg))
 	})
 }
 
@@ -405,9 +412,9 @@ func (a *App) card(c *ui.Context, s metrics, g *Game) {
 		f := &a.viewport.focus
 		f.control(b, g, "detail")
 		hover := card.Hovered() || b.FocusVisible() || card.FocusWithin() && !b.Focused()
-		t := card.AnimateWith("lift", blend(hover), fast.Duration, fast.Ease)
 		b.Description(act.route).Tooltip(g.Title).OnClick(func() { a.openSheet("detail", g) }).Children(func() {
-			box := ui.Box(c).Size(w, h).Shrink(0).Radius(12).Shadow(0, 3+3*t, 9+7*t, 0, ui.RGBA(20, 50, 95, .11+t*.07)).Translate(0, -3*t)
+			box := ui.Box(c).Size(w, h).Shrink(0).Radius(12).Shadow(0, 4, 12, 0, ui.RGBA(20, 50, 95, .14))
+			liftCover(box, hover, b.Pressed())
 			box.Children(func() { a.poster(c, g, w, h, 12) })
 			fg := p.ink
 			if hover {
@@ -415,12 +422,12 @@ func (a *App) card(c *ui.Context, s metrics, g *Game) {
 			}
 			ui.Column(c).Width(w-40).Height(52).Justify(ui.Center).Padding(6, 0, 0).Gap(3).Children(func() {
 				txt(c, g.Title, 14.4, 610, fg).TruncateMiddle()
-				txt(c, act.caption(g, hover), 12.5, 460, p.body)
+				txt(c, act.caption(g, hover), 12.5, 460, p.body).ContentTransition(ui.ContentTransition{Animation: &fast})
 			})
 		})
 		f.control(a.quickAction(c, g, act), g, "quick").Absolute().Bottom(6).Right(0)
 		if hover || g.Favorite || f.restoring(g, "favorite") {
-			f.control(a.heart(c.Key("favorite"), g, 30, true), g, "favorite").Absolute().Right(9).Top(9)
+			f.control(a.heart(c.Key("favorite"), g, 30, true), g, "favorite").Absolute().Right(9).Top(9).Transition(revealHeart)
 		}
 	})
 }

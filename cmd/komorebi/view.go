@@ -62,6 +62,9 @@ func (s metrics) toolbarHeight() float32 {
 }
 
 func (a *App) view(c *ui.Context) {
+	if c.Preferences().ReduceMotion {
+		c.DisableAnimations()
+	}
 	if a.lib.Night {
 		c.SetTheme(moonTheme)
 	} else {
@@ -83,7 +86,11 @@ func (a *App) view(c *ui.Context) {
 		a.sidebar(c, s)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			a.top(c, s, rows)
-			a.shelf(c, rows, s)
+			// A new page comes in once. Search, scrolling, and virtual row
+			// reuse must not replay entrances or reset keyboard focus.
+			ui.Column(c.Key(a.page)).Grow(1).MinHeight(0).Transition(revealPage).Children(func() {
+				a.shelf(c, rows, s)
+			})
 		})
 	})
 	a.dialogs(c, s)
@@ -95,7 +102,8 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 		// where settings and appearance controls sit over it.
 		h := (s.nav - 1) * 280 / 230
 		if s.h-h >= 470 && len(a.lib.Games) > 0 {
-			ui.Image(c, palette(c).scene).Size(s.nav-1, h).Absolute().Left(0).Bottom(0).ZIndex(-1).PassThrough()
+			ui.Image(c, palette(c).scene).Size(s.nav-1, h).Absolute().Left(0).Bottom(0).ZIndex(-1).PassThrough().
+				ContentTransition(ui.ContentTransition{Animation: &drift})
 		}
 		ui.Box(c).Height(47).DragWindow()
 		ui.Row(c).Height(55).PaddingX(21).Gap(9).DragWindow().Children(func() {
@@ -137,7 +145,7 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 	p := palette(c)
 	ui.Row(c).Height(s.toolbarHeight()).Shrink(0).PaddingX(s.pad).Gap(12).DragWindow().Children(func() {
-		txt(c, a.title(), 25, 710, p.ink).LetterSpacing(.4)
+		txt(c, a.title(), 25, 710, p.ink).LetterSpacing(.4).ContentTransition(ui.ContentTransition{Animation: &fast})
 		ui.Spacer(c)
 		scoped := a.page != "library" || a.lib.InstalledOnly
 		if scoped && a.query != "" {
@@ -150,7 +158,7 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 			})
 		}
 		width := min(338, max(236, s.main*.33))
-		field := ui.Row(c.Key("search-field")).Width(width).Height(37).Gap(8).PaddingX(11).Background(p.ice).Radius(10)
+		field := ui.Row(c.Key("search-field")).Width(width).Height(37).Gap(8).PaddingX(11).Background(p.ice).Radius(10).Transition(tint)
 		field.Children(func() {
 			icon(c, "search", 17.5, p.muted)
 			placeholder := "搜索游戏、厂商或备注"
@@ -220,7 +228,8 @@ func (a *App) shelfHeader(c *ui.Context, s metrics, n int) {
 			label = "作品"
 		}
 		txt(c, label, 18.5, 655, palette(c).ink)
-		txt(c, fmt.Sprintf("%d 部", n), 13.5, 540, palette(c).muted).Margin(2, 0, 0).Role(ui.RoleStatus)
+		txt(c, fmt.Sprintf("%d 部", n), 13.5, 540, palette(c).muted).Margin(2, 0, 0).Role(ui.RoleStatus).
+			ContentTransition(ui.ContentTransition{Numeric: true, Animation: &fast})
 		ui.Spacer(c)
 		if a.page == "library" {
 			a.localFilter(c)

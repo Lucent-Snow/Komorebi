@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 func saveFrame(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
+	tt.Advance(650 * time.Millisecond)
 	f, e := os.Create(filepath.Join("..", "..", "build", "previews", name+".png"))
 	if e != nil {
 		t.Fatal(e)
