@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,19 +101,153 @@ func TestWineAlternateBackup(t *testing.T) {
 	g.Brand, g.Original = "Studio", "Sample"
 	users := filepath.Join(g.Prefix, "drive_c", "users")
 	put(t, users, "player/AppData/Roaming/Studio/Sample/game/slot.dat", "sample")
+	put(t, users, "second/AppData/Roaming/Studio/Sample/game/slot.dat", "different")
 	put(t, users, "player/AppData/Roaming/Studio/Other/slot.dat", "other")
 	put(t, g.Folder, "save/slot.dat", "other")
-	path, err := r.backup(g, time.Now())
+	want := []string{
+		filepath.Join(users, "player/AppData/Roaming/Studio/Sample"),
+		filepath.Join(users, "second/AppData/Roaming/Studio/Sample"),
+		filepath.Join(g.Folder, "save"),
+	}
+	if got := g.saveDirs(wine); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	now := time.Now()
+	if _, err := r.backup(g, now); err == nil || directory(r.Data) {
+		t.Fatal("implicitly picked a save location")
+	}
+	path, err := r.backupAt(g, want[0], now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	second, err := r.backupAt(g, want[1], now)
+	if err != nil || second == path {
+		t.Fatal("overwrote a backup from another root", err)
+	}
+	checkBackup(t, path, "game/slot.dat", "sample")
+	checkBackup(t, second, "game/slot.dat", "different")
+	r.Data = filepath.Join(want[1], "profile")
+	if _, err := r.backupAt(g, want[0], now); err == nil || directory(r.Data) {
+		t.Fatal("backup placed inside another save root")
+	}
+}
+
+func checkBackup(t *testing.T, path, name, contents string) {
+	t.Helper()
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer z.Close()
-	if len(z.File) != 1 || z.File[0].Name != "game/slot.dat" {
+	if len(z.File) != 1 || z.File[0].Name != name {
 		t.Fatal("mixed saves from different locations")
+	}
+	f, err := z.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if data, err := io.ReadAll(f); err != nil || string(data) != contents {
+		t.Fatal("wrong save contents", err)
+	}
+}
+
+func TestBackupChoiceAndCollision(t *testing.T) {
+	r, g := wineFixture(t)
+	now := time.Now()
+	dir := filepath.Join(g.Folder, "SaveData_CHS")
+	put(t, dir, "slot.dat", "first")
+	first, err := r.backup(g, now)
+	if err != nil || g.saveDir(wine) != dir {
+		t.Fatal("unique variant unavailable", err)
+	}
+	put(t, dir, "slot.dat", "second")
+	put(t, g.Folder, "savedata_jp/slot.dat", "other")
+	if _, err := r.backup(g, now); err == nil || g.saveDir(wine) != "" {
+		t.Fatal("silently selected a directory")
+	}
+	second, err := r.backupAt(g, dir, now)
+	if err != nil || first == second {
+		t.Fatal("overwrote the previous backup", err)
+	}
+	checkBackup(t, first, "slot.dat", "first")
+	checkBackup(t, second, "slot.dat", "second")
+}
+
+func TestBackupRechecksSelectionAndLinks(t *testing.T) {
+	r, g := wineFixture(t)
+	other := t.TempDir()
+	src := put(t, other, "external", "other")
+	dir := filepath.Join(g.Folder, "savedata_cn")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.backupAt(g, other, time.Now()); err == nil {
+		t.Fatal("accepted a path outside the available choices")
+	}
+	if got := g.saveDir(wine); got != dir {
+		t.Fatal("missing initial selection")
+	}
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.backupAt(g, dir, time.Now()); err == nil || directory(r.Data) {
+		t.Fatal("followed a replaced directory")
+	}
+	save := filepath.Join(g.Folder, "savedata")
+	put(t, save, "a.dat", "local")
+	if err := os.Link(src, filepath.Join(save, "z.dat")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.backupAt(g, save, time.Now()); err == nil {
+		t.Fatal("included a hard link")
+	}
+	entries, err := os.ReadDir(filepath.Join(r.Data, "Backups", g.ID))
+	if err != nil && !os.IsNotExist(err) || len(entries) > 0 {
+		t.Fatal("partial ZIP left in the backup directory", err)
+	}
+}
+
+func TestBackupOutsideGameAliases(t *testing.T) {
+	r, g := wineFixture(t)
+	put(t, g.Folder, "savedata/slot", "local")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(g.Folder, alias); err != nil {
+		t.Fatal(err)
+	}
+	mixedCase := filepath.Join(filepath.Dir(g.Folder), strings.ToUpper(filepath.Base(g.Folder)))
+	for _, root := range []string{alias, mixedCase} {
+		if !sameFile(root, g.Folder) {
+			continue // A case-sensitive volume need not resolve the second spelling.
+		}
+		r.Data = filepath.Join(root, "profile")
+		if _, err := r.backup(g, time.Now()); err == nil || directory(r.Data) {
+			t.Fatal("backup placed inside the game through an alias")
+		}
+	}
+}
+
+func TestBackupPreservesExistingLinks(t *testing.T) {
+	dest := t.TempDir()
+	src := put(t, t.TempDir(), "original", "keep")
+	if err := os.Symlink(src, filepath.Join(dest, "sample.zip")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(src, filepath.Join(dest, "sample-2.zip")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := writeBackup(dest, "sample", func(w io.Writer) error {
+		_, err := io.WriteString(w, "new")
+		return err
+	})
+	if err != nil || filepath.Base(out) != "sample-3.zip" {
+		t.Fatal("overwrote a previous entry", err)
+	}
+	if got, err := os.ReadFile(src); err != nil || string(got) != "keep" {
+		t.Fatal("changed a linked file", err)
 	}
 }
 

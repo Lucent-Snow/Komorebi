@@ -21,6 +21,7 @@ import (
 	"github.com/Lucent-Snow/Komorebi/internal/artemis"
 	"github.com/Lucent-Snow/Komorebi/internal/compat"
 	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
+	"github.com/Lucent-Snow/Komorebi/internal/savepaths"
 )
 
 const App = "build/Komorebi.app"
@@ -66,36 +67,6 @@ func Prober(app string) (*artemis.Prober, error) {
 	return artemis.New(filepath.Join(app, "Contents/Helpers/KomorebiPlayer"), filepath.Join(app, "Contents/Resources/Art3m1s", artemis.Name))
 }
 
-// Check before creating even .local/plays. Compare directory identities so
-// aliases and case-insensitive APFS spellings cannot hide an overlap.
-func checkDestination(src, dest string) error {
-	source, err := os.Lstat(src)
-	if err != nil || !source.IsDir() || gamedir.IsDataless(source) {
-		return errors.New("请选择已完整下载的游戏目录，不可选择链接")
-	}
-	for {
-		real, err := filepath.EvalSymlinks(dest)
-		if err == nil {
-			dest = real
-			break
-		}
-		if !os.IsNotExist(err) || filepath.Dir(dest) == dest {
-			return errors.New("无法定位副本目录")
-		}
-		dest = filepath.Dir(dest)
-	}
-	for {
-		st, err := os.Stat(dest)
-		if err != nil || os.SameFile(source, st) {
-			return errors.New("请选择单部游戏目录，不可包含测试仓库")
-		}
-		if filepath.Dir(dest) == dest {
-			return nil
-		}
-		dest = filepath.Dir(dest)
-	}
-}
-
 func checkEntry(d fs.DirEntry) error {
 	info, err := d.Info()
 	if err != nil || gamedir.IsDataless(info) {
@@ -108,7 +79,7 @@ func checkEntry(d fs.DirEntry) error {
 }
 
 func cloneTree(src, dest string) error {
-	if err := checkDestination(src, dest); err != nil {
+	if err := savepaths.CheckDestination(dest, src); err != nil {
 		return err
 	}
 	n := 0
@@ -176,7 +147,7 @@ func Prepare(repo, revision, source string) (string, Case, error) {
 	if err != nil || source == "" {
 		return "", c, errors.New("请选择一部已解压游戏的根目录")
 	}
-	if err := checkDestination(src, filepath.Join(repo, ".local", "plays")); err != nil {
+	if err := savepaths.CheckDestination(filepath.Join(repo, ".local", "plays"), src); err != nil {
 		return "", c, err
 	}
 	src, err = filepath.EvalSymlinks(src)
@@ -310,30 +281,20 @@ func checkProfile(profile, gameID string) (string, error) {
 // On relaunch, a replaced save directory or slot could point at an original.
 // Check the known save locations without walking the entire game again.
 func checkSaves(folder, mode string) error {
-	paths := []string{"savedata"}
-	if mode == "wine" {
-		paths = append(paths, "save", "saves")
-		if st, err := os.Lstat(filepath.Join(folder, "game")); err == nil {
-			if st.Mode()&os.ModeSymlink != 0 || gamedir.IsDataless(st) {
-				return errors.New("无法确认副本的存档目录")
-			}
-			if st.IsDir() {
-				paths = append(paths, "game/saves")
-			}
-		} else if !os.IsNotExist(err) {
-			return errors.New("无法确认副本的存档目录")
-		}
+	dirs, err := savepaths.Local(folder, mode == "wine")
+	if err != nil {
+		return err
 	}
-	for _, path := range paths {
-		root := filepath.Join(folder, path)
-		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if p == root && os.IsNotExist(err) {
-				return nil
-			}
+	for _, dir := range dirs {
+		err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return errors.New("无法检查副本存档")
 			}
-			return checkEntry(d)
+			st, err := d.Info()
+			if err != nil {
+				return errors.New("无法检查副本存档")
+			}
+			return savepaths.CheckEntry(st)
 		})
 		if err != nil {
 			return err

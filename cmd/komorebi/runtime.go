@@ -2,16 +2,21 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Lucent-Snow/Komorebi/internal/artemis"
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
+	"github.com/Lucent-Snow/Komorebi/internal/savepaths"
 )
 
 type Runtime struct{ Player, Core, Data string }
@@ -61,8 +66,8 @@ func checkedDir(root string, create bool, parts ...string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !info.IsDir() {
-			return "", errors.New("目录不可用或包含符号链接")
+		if !info.IsDir() || gamedir.IsDataless(info) {
+			return "", errors.New("目录不可用，请检查链接与下载状态")
 		}
 		if len(parts) == 0 {
 			return root, nil
@@ -104,43 +109,51 @@ func (g *Game) modeTitle(mode string) string {
 	return "待关联"
 }
 
-func (g *Game) alternateSaveDir() string {
+func (g *Game) alternateSaveDirs() []string {
 	if g.Alternate == "" || g.Prefix == "" || !pathPart(g.Brand) || !pathPart(g.Original) {
-		return ""
+		return nil
 	}
 	users, err := checkedDir(g.Prefix, false, "drive_c", "users")
 	if err != nil {
-		return ""
+		return nil
 	}
+	var result []string
 	entries, _ := os.ReadDir(users)
 	for _, d := range entries {
 		if !d.IsDir() {
 			continue
 		}
 		if path, err := checkedDir(users, false, d.Name(), "AppData", "Roaming", g.Brand, g.Original); err == nil {
-			return path
+			result = append(result, path)
 		}
 	}
-	return ""
+	return result
+}
+
+// Ordering is for display only. Never infer which save a player intended.
+func (g *Game) saveDirs(mode string) []string {
+	if g.Folder == "" || (mode != native && mode != wine) {
+		return nil
+	}
+	folder := g.Folder
+	var roaming []string
+	if mode == wine {
+		folder = g.wineFolder()
+		roaming = g.alternateSaveDirs()
+	}
+	local, _ := savepaths.Local(folder, mode == wine)
+	result := roaming
+	for _, path := range local {
+		if !slices.ContainsFunc(roaming, func(other string) bool { return sameFile(path, other) }) {
+			result = append(result, path)
+		}
+	}
+	return result
 }
 
 func (g *Game) saveDir(mode string) string {
-	if g.Folder == "" {
-		return ""
-	}
-	switch mode {
-	case native:
-		path, _ := checkedDir(g.Folder, false, "savedata")
-		return path
-	case wine:
-		if path := g.alternateSaveDir(); path != "" {
-			return path
-		}
-		for _, parts := range [][]string{{"savedata"}, {"saves"}, {"save"}, {"game", "saves"}} {
-			if path, err := checkedDir(g.wineFolder(), false, parts...); err == nil {
-				return path
-			}
-		}
+	if dirs := g.saveDirs(mode); len(dirs) == 1 {
+		return dirs[0]
 	}
 	return ""
 }
@@ -231,30 +244,64 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 // Keep backups outside the game folder. Only regular, physically contained files
 // are included. No restoration or deletion is done by the launcher.
 func (r Runtime) backup(g Game, now time.Time) (string, error) {
-	dir := g.saveDir(g.Mode)
-	if dir == "" {
+	dirs := g.saveDirs(g.Mode)
+	switch len(dirs) {
+	case 0:
 		return "", errors.New("尚未检测到这个版本的存档目录")
+	case 1:
+		return r.backupAt(g, dirs[0], now)
+	default:
+		return "", errors.New("检测到多个存档目录，请先选择要备份的位置")
+	}
+}
+
+func (r Runtime) backupAt(g Game, dir string, now time.Time) (string, error) {
+	// A menu choice may be stale. Rebuild the allowlist before opening it.
+	dirs := g.saveDirs(g.Mode)
+	if !pathPart(g.ID) || !slices.Contains(dirs, dir) {
+		return "", errors.New("请选择当前版本可用的存档目录")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || gamedir.IsDataless(info) {
+		return "", errors.New("存档目录不可用，请检查链接与下载状态")
 	}
 	source, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
 	}
 	defer source.Close()
+	if current, err := source.Stat("."); err != nil || !os.SameFile(info, current) {
+		return "", errors.New("存档目录已改变，请重新选择")
+	}
 	target := filepath.Join(r.Data, "Backups", g.ID)
-	for _, base := range []string{g.Folder, g.Alternate, dir} {
+	// Protect unselected save locations as well, including other Wine users.
+	for _, base := range []string{g.Folder, g.Alternate} {
 		if base == "" {
 			continue
 		}
+		// Moving an inactive edition must not block backups of a remaining one.
 		if rel, err := filepath.Rel(base, target); err != nil || filepath.IsLocal(rel) {
 			return "", errors.New("请将备份保存在游戏和存档目录之外")
 		}
+		if _, err := os.Lstat(base); !os.IsNotExist(err) {
+			dirs = append(dirs, base)
+		}
+	}
+	if err := savepaths.CheckDestination(target, dirs...); err != nil {
+		return "", err
 	}
 	dest, err := checkedDir(r.Data, true, "Backups", g.ID)
 	if err != nil {
 		return "", err
 	}
-	out := filepath.Join(dest, g.Mode+"-"+now.Format("20060102-150405.000")+".zip")
-	err = atomicFile(out, func(dst io.Writer) error {
+	label := "roaming"
+	if filepath.Dir(dir) == g.Folder || filepath.Dir(dir) == g.Alternate {
+		label = filepath.Base(dir)
+	} else if strings.EqualFold(filepath.Base(dir), "saves") && strings.EqualFold(filepath.Base(filepath.Dir(dir)), "game") {
+		label = "game-saves"
+	}
+	stem := g.Mode + "-" + now.Format("20060102-150405.000") + "-" + label
+	return writeBackup(dest, stem, func(dst io.Writer) error {
 		z := zip.NewWriter(dst)
 		count := 0
 		var size int64
@@ -262,18 +309,24 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !d.Type().IsRegular() {
+			if !d.IsDir() && !d.Type().IsRegular() {
 				return nil
 			}
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
-			size += info.Size()
+			if err := savepaths.CheckEntry(info); err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
 			count++
-			if size > 512<<20 || count > 10000 {
+			if info.Size() > 512<<20-size || count > 10000 {
 				return errors.New("存档目录超过 512 MB 或 10000 个文件，请在 Finder 中确认内容")
 			}
+			size += info.Size()
 			h, err := zip.FileInfoHeader(info)
 			if err != nil {
 				return err
@@ -290,7 +343,7 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 			}
 			defer file.Close()
 			current, err := file.Stat()
-			if err != nil || !os.SameFile(info, current) {
+			if err != nil || !os.SameFile(info, current) || savepaths.CheckEntry(current) != nil || current.Size() != info.Size() {
 				return errors.New("备份期间存档文件已改变，请重试")
 			}
 			_, err = io.CopyN(w, file, info.Size())
@@ -304,7 +357,42 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 		}
 		return z.Close()
 	})
-	return out, err
+}
+
+// Publish only a complete ZIP. Linking our own temporary file is atomic and
+// fails on an existing name, including aliases on case-insensitive volumes.
+func writeBackup(dest, stem string, write func(io.Writer) error) (string, error) {
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	tmp := ".backup-" + rand.Text()
+	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer root.Remove(tmp)
+	if err = write(file); err == nil {
+		err = file.Sync()
+	}
+	if e := file.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", err
+	}
+	name := stem + ".zip"
+	for n := 2; ; n++ {
+		err := root.Link(tmp, name)
+		if err == nil {
+			return filepath.Join(dest, name), nil
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+		name = stem + "-" + strconv.Itoa(n) + ".zip"
+	}
 }
 
 func wineProgram(path string) string {

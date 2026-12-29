@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Lucent-Snow/Komorebi/internal/savepaths"
 )
 
 func newCase(t *testing.T, repo, id string) (string, string, Case) {
@@ -186,6 +188,30 @@ func TestWineChecksNestedSaves(t *testing.T) {
 	}
 }
 
+func TestPlaytestChecksSaveVariants(t *testing.T) {
+	for _, mode := range []string{"core", "wine"} {
+		profile, game, c := newCase(t, t.TempDir(), "abcd01234567")
+		dir := filepath.Join(game, "SaveData_CHS")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		slot := filepath.Join(dir, "slot.dat")
+		if err := os.WriteFile(slot, []byte("save"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(slot, filepath.Join(t.TempDir(), "external")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Start(profile, c.GameID, game, mode, false, false); err == nil {
+			t.Error("accepted a hard-linked slot", mode)
+		}
+		replaceWithLink(t, dir)
+		if _, err := Start(profile, c.GameID, game, mode, false, false); err == nil {
+			t.Error("accepted a linked localized save directory", mode)
+		}
+	}
+}
+
 func TestReplacedProfileAndEvidence(t *testing.T) {
 	const id = "abcd01234567"
 	repo := t.TempDir()
@@ -217,7 +243,7 @@ func TestReplacedProfileAndEvidence(t *testing.T) {
 func TestCloneSafety(t *testing.T) {
 	dir := t.TempDir()
 	plays := filepath.Join(dir, ".local", "plays")
-	if err := checkDestination(dir, plays); err == nil {
+	if err := savepaths.CheckDestination(plays, dir); err == nil {
 		t.Fatal("accepted repository as source before creating test directories")
 	}
 	if err := cloneTree(dir, filepath.Join(dir, "child")); err == nil {
@@ -233,7 +259,7 @@ func TestCloneSafety(t *testing.T) {
 	if err := os.Symlink(dir, alias); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkDestination(alias, filepath.Join(t.TempDir(), "copy")); err == nil {
+	if err := savepaths.CheckDestination(filepath.Join(t.TempDir(), "copy"), alias); err == nil {
 		t.Fatal("accepted a symlink as the selected game root")
 	}
 	if err := cloneTree(dir, filepath.Join(alias, "nested")); err == nil {
