@@ -25,10 +25,10 @@ make demo
 ```sh
 make smoke
 ./build/compat scan -probe "$GAME_ROOT"
-./build/compat prepare "$GAME"
+./build/compat prepare -fresh "$GAME"
 ```
 
-先将 `GAME_ROOT` 设为获准扫描的游戏集合目录，`GAME` 设为其中一部已解压游戏的根目录。`prepare` 在同一 APFS 卷建立独立副本，输出下一条 `play` 命令。`play` 打开测试书架，由你选择路线并手动启动。请用新存档位，退出游戏后按[实测指南](docs/playtest.md)生成报告。
+先将 `GAME_ROOT` 设为获准扫描的游戏集合目录，`GAME` 设为其中一部已解压游戏的根目录。`prepare -fresh` 在同一 APFS 卷建立独立副本，留空常见存档目录，并输出下一条 `play` 命令。请先核对作品实际保存位置，系统目录和其他位置的存档可能仍可访问。`play` 打开测试书架，由你选择路线并手动启动。请用新存档位，退出游戏后按[实测指南](docs/playtest.md)生成报告。
 
 **隐私提醒**　公开编号可以反查作品。只有你明确愿意公开的条目才应进入 PR。工具默认只预览，绝不自动上传。请勿分享原始终端输出或目录清单。
 
