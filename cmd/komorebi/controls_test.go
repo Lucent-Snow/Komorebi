@@ -106,3 +106,35 @@ func TestFirstRowAtShortHeights(t *testing.T) {
 		}
 	}
 }
+
+func TestWelcomeKeepsOneImportAction(t *testing.T) {
+	a := newApp(&Library{Version: schema}, Runtime{Data: t.TempDir()})
+	tt := ui.NewTester(a.view, 920, 625)
+	tt.Frame()
+	for _, name := range []string{"搜索游戏", "游戏库", "添加游戏", "我的收藏"} {
+		if _, ok := tt.Access(name); ok {
+			t.Fatal("empty shelf still offers", name)
+		}
+	}
+	tt.Key(ui.Cmd, ui.Key2)
+	if _, ok := tt.Access("选择游戏文件夹"); !ok || a.page != "library" {
+		t.Fatal("empty shelf navigation")
+	}
+	navClick(t, tt, "切换深色外观")
+	navClick(t, tt, "偏好设置")
+	if !a.lib.Night || !a.sheetOpen || a.sheet != "settings" {
+		t.Fatal("welcome controls unreachable")
+	}
+	tt.Key(0, ui.KeyEscape)
+	job := a.beginScan()
+	tt.Frame()
+	navClick(t, tt, "取消识别")
+	if job.ctx.Err() == nil {
+		t.Fatal("cannot cancel first import")
+	}
+	a.finishScan(job, Scan{}, "")
+	tt.Frame()
+	if _, ok := tt.Access("选择游戏文件夹"); !ok {
+		t.Fatal("cannot retry import")
+	}
+}

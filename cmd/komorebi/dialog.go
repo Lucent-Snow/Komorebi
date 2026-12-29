@@ -11,19 +11,31 @@ import (
 )
 
 func (a *App) welcome(c *ui.Context, s metrics) {
-	h := s.h - s.toolbarHeight() - 46
-	ui.Column(c).Height(h).Radius(19).Gradient(palette(c).navTop, palette(c).navBottom, 148).Clip().Center().Children(func() {
-		ui.Image(c, palette(c).scene).Size(s.main, s.main*280/230).Absolute().Left(0).Bottom(-s.main * .23).Opacity(.95).PassThrough()
-		p := palette(c)
+	p := palette(c)
+	ui.Column(c.Key("welcome")).Fill().Gradient(p.navTop, p.navBottom, 148).Clip().Center().Children(func() {
+		ui.Image(c, p.scene).Size(s.w, s.w*280/230).Absolute().Left(0).Bottom(-s.w * .23).PassThrough().
+			ContentTransition(ui.ContentTransition{Animation: &drift})
 		place(ui.Box(c)).LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-			{Color: p.navTop, At: 0}, {Color: p.navTop.Alpha(.96), At: .43}, {Color: p.navTop.Alpha(.80), At: .60}, {Color: p.navTop.Alpha(0), At: .83},
+			{Color: p.navTop, At: 0}, {Color: p.navTop.Alpha(.95), At: .43}, {Color: p.navTop.Alpha(.79), At: .59}, {Color: p.navTop.Alpha(0), At: .81},
 		}}).PassThrough()
-		ui.Column(c).AlignItems(ui.Center).Gap(12).ZIndex(2).Translate(0, -h*.14).Children(func() {
-			ui.Image(c, markArt).Size(63, 63)
-			txt(c, "第一部作品，从这里开始", 27, 680, palette(c).ink)
-			txt(c, "拖入解压后的游戏文件夹，或选择 Mac 上的游戏目录。", 14, 490, palette(c).body)
-			action(c, "folder", "选择游戏文件夹", true).Height(41).Margin(12, 0, 0).Disabled(a.busy != "").OnClick(func() { a.askFolder("") })
-			txt(c, "游戏保留在原目录，移除书架条目不会删除文件。", 12.5, 440, palette(c).body).Margin(4, 0, 0)
+		ui.Column(c).AlignItems(ui.Center).Gap(10).ZIndex(2).Translate(0, -s.h*.10).Children(func() {
+			ui.Image(c, markArt).Size(78, 78)
+			txt(c, "木漏日", 32, 710, p.ink).LetterSpacing(3.2)
+			txt(c, "KOMOREBI", 11.6, 650, p.muted).LetterSpacing(3.1)
+			if a.scanning() {
+				txt(c, a.busy, 15, 520, p.body).Margin(20, 0, 0).Role(ui.RoleStatus)
+				action(c, "close", "取消识别", false).Height(42).Margin(10, 0, 0).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
+				return
+			}
+			txt(c, "把解压后的游戏文件夹拖到这里", 15, 500, p.body).Margin(20, 0, 0)
+			action(c, "folder", "选择游戏文件夹", true).Height(42).Margin(10, 0, 0).PaddingX(22).KeyShortcuts(ui.Cmd, ui.KeyO).
+				Tooltip("可选择多个文件夹  ⌘O").Disabled(a.busy != "" || a.active != nil).OnClick(func() { a.askFolder("") })
+			txt(c, "游戏留在原处，移出书架不会删除文件。", 12.5, 450, p.body).Margin(6, 0, 0)
+		})
+		ui.Row(c).Width(s.w).Height(62).PaddingX(20).Absolute().Top(0).Left(0).Gap(6).DragWindow().Children(func() {
+			ui.Spacer(c)
+			a.appearance(c)
+			ico(c, "settings", "偏好设置", 18, p.body).KeyShortcuts(ui.Cmd, ui.KeyComma).OnClick(func() { a.openSheet("settings", nil) })
 		})
 	})
 }

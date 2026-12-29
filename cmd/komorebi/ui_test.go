@@ -141,6 +141,10 @@ func TestPreview(t *testing.T) {
 	a.lib = &Library{Version: 1}
 	tt.Frame()
 	saveFrame(t, tt, "welcome")
+	tt.SetScale(1)
+	tt.SetSize(920, 625)
+	navClick(t, tt, "切换深色外观")
+	saveFrame(t, tt, "welcome-night")
 	full := galleryShelf(t)
 	gallery := ui.NewTester(full.view, 1230, 818)
 	saveFrame(t, gallery, "gallery")

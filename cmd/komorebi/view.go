@@ -28,7 +28,7 @@ func dimensions(width, height float32, compact bool) metrics {
 	}
 	s.main = w - s.nav - s.pad*2
 	columns := func(target float32) int {
-		return int(math.Round(float64((s.main+s.gap)/(target+s.gap))))
+		return int(math.Round(float64((s.main + s.gap) / (target + s.gap))))
 	}
 	s.cols = max(4, columns(181))
 	if s.main >= 890 && s.main < 1070 {
@@ -78,6 +78,11 @@ func (a *App) view(c *ui.Context) {
 		a.page = "library"
 	}
 	a.shortcuts(c)
+	if len(a.lib.Games) == 0 {
+		a.welcome(c, s)
+		a.dialogs(c, s)
+		return
+	}
 	rows := a.shelfRows()
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(palette(c).paper).Children(func() {
 		a.sidebar(c, s)
@@ -98,7 +103,7 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 		// Keep the full fade at both edges of the illustration, especially
 		// where settings and appearance controls sit over it.
 		h := (s.nav - 1) * 280 / 230
-		if s.h-h >= 470 && len(a.lib.Games) > 0 {
+		if s.h-h >= 470 {
 			ui.Image(c, palette(c).scene).Size(s.nav-1, h).Absolute().Left(0).Bottom(0).ZIndex(-1).PassThrough().
 				ContentTransition(ui.ContentTransition{Animation: &drift})
 		}
@@ -130,12 +135,21 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 				icon(c, "settings", 18.5, palette(c).body)
 				txt(c, "设置", 14, 520, palette(c).body)
 			})
-			name, label := "moon", "切换深色外观"
-			if a.lib.Night {
-				name, label = "sun", "切换浅色外观"
-			}
-			ico(c, name, label, 17.8, palette(c).body).Margin(0, 5, 0, 0).OnClick(func() { a.lib.Night = !a.lib.Night; a.persist() })
+			a.appearance(c).Margin(0, 5, 0, 0)
 		})
+	})
+}
+
+func (a *App) appearance(c *ui.Context) ui.Element {
+	name, label := "moon", "切换深色外观"
+	if a.lib.Night {
+		name, label = "sun", "切换浅色外观"
+	}
+	return ico(c, name, label, 17.8, palette(c).body).OnClick(func() {
+		a.lib.Night = !a.lib.Night
+		if !a.save() {
+			a.lib.Night = !a.lib.Night
+		}
 	})
 }
 

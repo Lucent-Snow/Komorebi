@@ -79,10 +79,13 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.sheetOpen {
 		return
 	}
-	c.OnShortcut(ui.Cmd, ui.KeyF, func() { a.search.SelectAll(c) })
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.searchLibrary(c) })
 	c.OnShortcut(ui.Cmd, ui.KeyO, func() { a.askFolder("") })
 	c.OnShortcut(ui.Cmd, ui.KeyComma, func() { a.openSheet("settings", nil) })
+	if len(a.lib.Games) == 0 {
+		return
+	}
+	c.OnShortcut(ui.Cmd, ui.KeyF, func() { a.search.SelectAll(c) })
+	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyF, func() { a.searchLibrary(c) })
 	if a.query != "" {
 		c.OnShortcut(0, ui.KeyEscape, a.clearQuery)
 	}

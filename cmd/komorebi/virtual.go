@@ -156,7 +156,7 @@ func (a *App) virtualList(c *ui.Context, s metrics, cols, count int) ui.Element 
 }
 
 func (a *App) shelf(c *ui.Context, rows []*Game, s metrics) {
-	if a.page == "recent" && len(a.lib.Games) > 0 {
+	if a.page == "recent" {
 		a.history(c, s)
 		return
 	}
@@ -175,10 +175,6 @@ func (a *App) shelf(c *ui.Context, rows []*Game, s metrics) {
 	}
 	list.ItemKey(key).Rows(func(row ui.ListRow) {
 		if row.Index == 0 {
-			if len(a.lib.Games) == 0 {
-				a.welcome(c, s)
-				return
-			}
 			if a.page == "library" && a.query == "" && len(rows) > 0 {
 				a.hero(c, s, a.featuredGame(rows))
 			}
