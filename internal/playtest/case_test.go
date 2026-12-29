@@ -246,13 +246,13 @@ func TestCloneSafety(t *testing.T) {
 	if err := savepaths.CheckDestination(plays, dir); err == nil {
 		t.Fatal("accepted repository as source before creating test directories")
 	}
-	if err := cloneTree(dir, filepath.Join(dir, "child")); err == nil {
+	if err := cloneTree(dir, filepath.Join(dir, "child"), false); err == nil {
 		t.Fatal("recursive target")
 	}
 	if err := os.Symlink(dir, filepath.Join(dir, "loop")); err != nil {
 		t.Skip(err)
 	}
-	if err := cloneTree(dir, filepath.Join(t.TempDir(), "copy")); err == nil {
+	if err := cloneTree(dir, filepath.Join(t.TempDir(), "copy"), false); err == nil {
 		t.Fatal("followed symlink")
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
@@ -262,10 +262,56 @@ func TestCloneSafety(t *testing.T) {
 	if err := savepaths.CheckDestination(filepath.Join(t.TempDir(), "copy"), alias); err == nil {
 		t.Fatal("accepted a symlink as the selected game root")
 	}
-	if err := cloneTree(dir, filepath.Join(alias, "nested")); err == nil {
+	if err := cloneTree(dir, filepath.Join(alias, "nested"), false); err == nil {
 		t.Fatal("recursive target through alias")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "nested")); !os.IsNotExist(err) {
 		t.Fatal("failed copy changed source")
+	}
+}
+
+func TestFreshCloneLeavesOnlyEmptySaveRoots(t *testing.T) {
+	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "copy")
+	dirs := []string{"savedata", "SaveData_CHS", "savedata_cn", "savedata_jp", "Save", "Saves", "Game/SAVES", "UserData"}
+	for _, name := range dirs {
+		dir := filepath.Join(src, name, "nested")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "slot"), []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No file requires cloning in this fixture, including on non-APFS hosts.
+	if err := cloneTree(src, dst, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range dirs {
+		if entries, err := os.ReadDir(filepath.Join(dst, name)); err != nil || len(entries) != 0 {
+			t.Fatalf("expected empty %s: %v", name, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(src, name, "nested", "slot")); err != nil || string(b) != "old" {
+			t.Fatal("source changed", name, err)
+		}
+	}
+	slot := filepath.Join(dst, "savedata", "slot")
+	if err := os.WriteFile(slot, []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloneTree(src, dst, true); err == nil {
+		t.Fatal("reused an existing case")
+	}
+	if b, err := os.ReadFile(slot); err != nil || string(b) != "new" {
+		t.Fatal("lost the new save", err)
+	}
+}
+
+func TestFreshCloneRejectsLinkedSaveRoot(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(src, "savedata_chs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloneTree(src, filepath.Join(t.TempDir(), "copy"), true); err == nil {
+		t.Fatal("treated a link as an empty save directory")
 	}
 }

@@ -78,7 +78,7 @@ func checkEntry(d fs.DirEntry) error {
 	return nil
 }
 
-func cloneTree(src, dest string) error {
+func cloneTree(src, dest string, fresh bool) error {
 	if err := savepaths.CheckDestination(dest, src); err != nil {
 		return err
 	}
@@ -99,6 +99,11 @@ func cloneTree(src, dest string) error {
 		if d.IsDir() {
 			if err := os.Mkdir(target, 0700); err != nil {
 				return errors.New("无法创建副本目录")
+			}
+			// Validate the directory itself, but never enumerate or clone old
+			// slots in a fresh copy. Reopening a case never runs this step.
+			if fresh && savepaths.EmptyOnFresh(rel) {
+				return filepath.SkipDir
 			}
 			return nil
 		}
@@ -132,8 +137,9 @@ func privateDir(repo, id string, create bool) (string, error) {
 }
 
 // Prepare explicitly imports the clone and runs the normal resource probe.
+// With fresh set, known save directories start empty in the new copy.
 // It does not choose or launch an executable from the selected directory.
-func Prepare(repo, revision, source string) (string, Case, error) {
+func Prepare(repo, revision, source string, fresh bool) (string, Case, error) {
 	var c Case
 	version, err := Platform()
 	if err != nil {
@@ -181,7 +187,7 @@ func Prepare(repo, revision, source string) (string, Case, error) {
 	}
 	clone := filepath.Join(container, filepath.Base(src))
 	profile := filepath.Join(dir, "profile")
-	if err = cloneTree(src, clone); err != nil {
+	if err = cloneTree(src, clone, fresh); err != nil {
 		return "", c, err
 	}
 	cmd := exec.Command(filepath.Join(app, "Contents/MacOS/Komorebi"), "-profile", profile, "-local", clone)

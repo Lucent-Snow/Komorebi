@@ -15,6 +15,22 @@ import (
 
 var errUnsafe = errors.New("存档目录不可用，请检查链接、权限和下载状态")
 
+var saveDataDirs = []string{
+	"savedata", "savedata_chs", "savedata_cn", "savedata_jp", "savedata_ja",
+	"savedata_cht", "savedata_tw", "savedata_zh", "savedata_en",
+}
+
+var wineDirs = []string{"saves", "save"}
+
+// EmptyOnFresh applies only when preparing a new copy. Match paths relative
+// to the game root, so a similarly named directory under assets is preserved.
+// UserData can also hold settings and is not a general backup candidate.
+func EmptyOnFresh(rel string) bool {
+	name := strings.ToLower(filepath.ToSlash(rel))
+	return name == "userdata" || name == "game/saves" ||
+		slices.Contains(saveDataDirs, name) || slices.Contains(wineDirs, name)
+}
+
 // CheckEntry guards both game writes during a playtest and reads for a ZIP.
 // A regular file with another hard link may also belong to a different root.
 func CheckEntry(st os.FileInfo) error {
@@ -37,12 +53,9 @@ func Local(root string, wine bool) ([]string, error) {
 	if err != nil || !st.IsDir() || gamedir.IsDataless(st) {
 		return nil, errUnsafe
 	}
-	names := []string{
-		"savedata", "savedata_chs", "savedata_cn", "savedata_jp", "savedata_ja",
-		"savedata_cht", "savedata_tw", "savedata_zh", "savedata_en",
-	}
+	names := saveDataDirs
 	if wine {
-		names = append(names, "saves", "save", "game")
+		names = slices.Concat(names, wineDirs, []string{"game"})
 	}
 	dirs, err := children(root, names)
 	var result []string
