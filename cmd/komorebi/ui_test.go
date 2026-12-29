@@ -23,6 +23,41 @@ func saveFrame(t *testing.T, tt *ui.Tester, name string) {
 	f.Close()
 }
 
+// Give the gallery both linked and unlinked fictional titles. The only
+// local resources are tiny invalid headers in the test's own directory.
+func galleryShelf(t *testing.T) *App {
+	t.Helper()
+	dir := t.TempDir()
+	l := &Library{Version: schema}
+	items := []struct{ title, name, brand string }{
+		{"海边来信", "Ocean Letter", "Paper Studio"},
+		{"风铃", "Wind Bell", "Wind"},
+		{"初雪列车", "The First Snow", "Snowfield"},
+		{"明日的风向", "Tomorrow's Breeze", "April Note"},
+		{"月光邮局", "Moonlit Post", "Lunette"},
+		{"灯塔与鲸", "Northern Shore", "Paper Studio"},
+		{"雨后花园", "After the Rain", "April Note"},
+		{"晚风的信笺", "Letters at Dusk", "Wind"},
+		{"夏日信号", "Summer Signals", "Blue Hour"},
+		{"花信风", "April Winds", "Lunette"},
+	}
+	for i, item := range items {
+		g := newGame(Work{Title: item.title, Alt: item.name, Brand: item.brand, Year: "2026"})
+		if i != 5 && i != 7 {
+			g.Archive = put(t, dir, "Gallery/"+item.name+"/book.pfs", "pf8")
+			g.Folder, g.Mode = filepath.Dir(g.Archive), native
+		}
+		g.Favorite = i == 0 || i == 4
+		if i == 2 || i == 3 {
+			g.State = i - 1
+		}
+		l.Games = append(l.Games, g)
+	}
+	l.finish(l.Games[0].ID, native, time.Date(2026, 1, 1, 18, 0, 0, 0, time.Local), 74*time.Minute)
+	l.Featured = l.Games[0].ID
+	return newApp(l, Runtime{Data: dir})
+}
+
 func TestPreview(t *testing.T) {
 	if os.Getenv("KOMOREBI_PREVIEW") == "" {
 		t.Skip("set KOMOREBI_PREVIEW=1 to export fictional UI fixtures")
@@ -106,6 +141,13 @@ func TestPreview(t *testing.T) {
 	a.lib = &Library{Version: 1}
 	tt.Frame()
 	saveFrame(t, tt, "welcome")
+	full := galleryShelf(t)
+	gallery := ui.NewTester(full.view, 1230, 818)
+	saveFrame(t, gallery, "gallery")
+	navClick(t, gallery, "切换深色外观")
+	saveFrame(t, gallery, "gallery-night")
+	navClick(t, gallery, "紧凑网格")
+	saveFrame(t, gallery, "gallery-compact")
 }
 
 func TestLibraryFlow(t *testing.T) {
