@@ -22,8 +22,68 @@ func runtimeFor(exe, dir string) Runtime {
 }
 
 func (r Runtime) verify() error { return artemis.Verify(r.Player, r.Core) }
+
+// The empty setting preserves the original locale of existing libraries.
+var wineLocales = []struct{ Value, Label string }{
+	{"", "简体中文"},
+	{"ja_JP.UTF-8", "日语"},
+	{"en_US.UTF-8", "英语"},
+}
+
+func (g Game) wineLocale() string {
+	if g.Alternate == "" && g.WineLocale != "" {
+		for _, option := range wineLocales {
+			if g.WineLocale == option.Value {
+				return option.Value
+			}
+		}
+	}
+	return "zh_CN.UTF-8"
+}
+
 func pathPart(s string) bool {
-	return s != "" && s != "." && s != ".." && filepath.Base(s) == s && !strings.ContainsAny(s, "\\:")
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\:\x00")
+}
+
+// Check each component below the selected root before descending into it.
+// In particular, a linked Wine or Backups directory must not redirect writes.
+func checkedDir(root string, create bool, parts ...string) (string, error) {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return "", errors.New("需要有效的绝对目录")
+	}
+	for {
+		if create {
+			if err := os.MkdirAll(root, 0700); err != nil {
+				return "", err
+			}
+		}
+		info, err := os.Lstat(root)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", errors.New("目录不可用或包含符号链接")
+		}
+		if len(parts) == 0 {
+			return root, nil
+		}
+		if !pathPart(parts[0]) {
+			return "", errors.New("无效的目录名")
+		}
+		root = filepath.Join(root, parts[0])
+		parts = parts[1:]
+	}
+}
+
+func gameFile(folder, path string) bool {
+	if filepath.Clean(path) != path || filepath.Dir(path) != folder {
+		return false
+	}
+	if _, err := checkedDir(folder, false); err != nil {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (g *Game) modeTitle(mode string) string {
@@ -44,31 +104,58 @@ func (g *Game) modeTitle(mode string) string {
 	return "待关联"
 }
 
+func (g *Game) alternateSaveDir() string {
+	if g.Alternate == "" || g.Prefix == "" || !pathPart(g.Brand) || !pathPart(g.Original) {
+		return ""
+	}
+	users, err := checkedDir(g.Prefix, false, "drive_c", "users")
+	if err != nil {
+		return ""
+	}
+	entries, _ := os.ReadDir(users)
+	for _, d := range entries {
+		if !d.IsDir() {
+			continue
+		}
+		if path, err := checkedDir(users, false, d.Name(), "AppData", "Roaming", g.Brand, g.Original); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
 func (g *Game) saveDir(mode string) string {
 	if g.Folder == "" {
 		return ""
 	}
 	switch mode {
 	case native:
-		return filepath.Join(g.Folder, "savedata")
+		path, _ := checkedDir(g.Folder, false, "savedata")
+		return path
 	case wine:
-		if g.Alternate != "" && g.Prefix != "" && pathPart(g.Brand) && pathPart(g.Original) {
-			entries, _ := os.ReadDir(filepath.Join(g.Prefix, "drive_c", "users"))
-			for _, d := range entries {
-				path := filepath.Join(g.Prefix, "drive_c", "users", d.Name(), "AppData/Roaming", g.Brand, g.Original)
-				if directory(path) {
-					return path
-				}
-			}
+		if path := g.alternateSaveDir(); path != "" {
+			return path
 		}
-		for _, n := range []string{"savedata", "saves", "save", "game/saves"} {
-			path := filepath.Join(g.wineFolder(), n)
-			if directory(path) {
+		for _, parts := range [][]string{{"savedata"}, {"saves"}, {"save"}, {"game", "saves"}} {
+			if path, err := checkedDir(g.wineFolder(), false, parts...); err == nil {
 				return path
 			}
 		}
 	}
 	return ""
+}
+
+// playtest.Start checks the case and clone. Also check the actual in-memory
+// paths about to be passed to the child, including any unsaved edits.
+func (r Runtime) playtestCommand(g Game, wineBin string) (*exec.Cmd, error) {
+	if filepath.Dir(g.Folder) != filepath.Join(filepath.Dir(r.Data), "game") ||
+		g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
+		return nil, errors.New("实测仅可使用当前副本和独立的默认运行环境")
+	}
+	if g.Mode == native && (!gameFile(g.Folder, g.Archive) || (g.ExtraArchive != "" && !gameFile(g.Folder, g.ExtraArchive))) {
+		return nil, errors.New("实测资源须位于副本根目录，且不能是符号链接")
+	}
+	return r.command(g, wineBin)
 }
 
 func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
@@ -101,29 +188,35 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 		cmd = exec.Command(r.Player, r.Core, g.Folder, g.Title, scale, filepath.Base(g.Archive), patch)
 		cmd.Dir = g.Folder
 	case wine:
-		if !program(wineBin) || !filepath.IsAbs(wineBin) {
+		if !filepath.IsAbs(wineBin) || !program(wineBin) {
 			return nil, errors.New("请先在设置中选择本机的 Wine 程序")
 		}
-		if !magic(g.Executable, "MZ") {
-			return nil, errors.New("请选择 Windows 游戏主程序")
+		if !suffix(g.Executable, ".exe") || !pathPart(filepath.Base(g.Executable)) ||
+			!gameFile(g.wineFolder(), g.Executable) || !magic(g.Executable, "MZ") {
+			return nil, errors.New("请选择游戏根目录内的 Windows 主程序，不能使用符号链接")
 		}
 		prefix := g.Prefix
 		if g.Alternate != "" {
-			if !sameFile(filepath.Join(prefix, "dosdevices", "t:"), g.Alternate) || !sameFile(filepath.Dir(g.Executable), g.Alternate) || !pathPart(filepath.Base(g.Executable)) || !suffix(g.Executable, ".exe") {
+			devices, err := checkedDir(prefix, false, "dosdevices")
+			if err != nil || !sameFile(filepath.Join(devices, "t:"), g.Alternate) {
 				return nil, errors.New("中文版本的 T 盘映射或游戏文件已更改，请检查兼容环境")
 			}
 			cmd = exec.Command(wineBin, "explorer", "/desktop=Komorebi,1280x800", `T:\`+filepath.Base(g.Executable))
 		} else {
+			var err error
 			if prefix == "" {
-				prefix = filepath.Join(r.Data, "Wine", "default")
+				prefix, err = checkedDir(r.Data, true, "Wine", "default")
+			} else {
+				prefix, err = checkedDir(prefix, true)
 			}
-			if err := os.MkdirAll(prefix, 0700); err != nil {
+			if err != nil {
 				return nil, err
 			}
 			cmd = exec.Command(wineBin, g.Executable)
 		}
 		cmd.Dir = g.wineFolder()
-		cmd.Env = append(cmd.Environ(), "WINEPREFIX="+prefix, "LC_ALL=zh_CN.UTF-8", "LANG=zh_CN.UTF-8", "GRAPHICS_BACKEND=wine")
+		locale := g.wineLocale()
+		cmd.Env = append(cmd.Environ(), "WINEPREFIX="+prefix, "LC_ALL="+locale, "LANG="+locale, "GRAPHICS_BACKEND=wine")
 	case mac:
 		if !suffix(g.Application, ".app") || !filepath.IsAbs(g.Application) {
 			return nil, errors.New("无效的 macOS 应用")
@@ -139,19 +232,33 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 // are included. No restoration or deletion is done by the launcher.
 func (r Runtime) backup(g Game, now time.Time) (string, error) {
 	dir := g.saveDir(g.Mode)
-	if dir == "" || !directory(dir) {
+	if dir == "" {
 		return "", errors.New("尚未检测到这个版本的存档目录")
 	}
-	stat, err := os.Lstat(dir)
-	if err != nil || !stat.IsDir() {
-		return "", errors.New("无法备份链接目录")
+	source, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
 	}
-	out := filepath.Join(r.Data, "Backups", g.ID, g.Mode+"-"+now.Format("20060102-150405.000")+".zip")
+	defer source.Close()
+	target := filepath.Join(r.Data, "Backups", g.ID)
+	for _, base := range []string{g.Folder, g.Alternate, dir} {
+		if base == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(base, target); err != nil || filepath.IsLocal(rel) {
+			return "", errors.New("请将备份保存在游戏和存档目录之外")
+		}
+	}
+	dest, err := checkedDir(r.Data, true, "Backups", g.ID)
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(dest, g.Mode+"-"+now.Format("20060102-150405.000")+".zip")
 	err = atomicFile(out, func(dst io.Writer) error {
 		z := zip.NewWriter(dst)
 		count := 0
 		var size int64
-		e := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		e := fs.WalkDir(source.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -167,25 +274,25 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 			if size > 512<<20 || count > 10000 {
 				return errors.New("存档目录超过 512 MB 或 10000 个文件，请在 Finder 中确认内容")
 			}
-			rel, err := filepath.Rel(dir, path)
-			if err != nil {
-				return err
-			}
 			h, err := zip.FileInfoHeader(info)
 			if err != nil {
 				return err
 			}
-			h.Name = filepath.ToSlash(rel)
+			h.Name = path
 			h.Method = zip.Deflate
 			w, err := z.CreateHeader(h)
 			if err != nil {
 				return err
 			}
-			file, err := os.Open(path)
+			file, err := source.Open(filepath.FromSlash(path))
 			if err != nil {
 				return err
 			}
 			defer file.Close()
+			current, err := file.Stat()
+			if err != nil || !os.SameFile(info, current) {
+				return errors.New("备份期间存档文件已改变，请重试")
+			}
 			_, err = io.CopyN(w, file, info.Size())
 			return err
 		})
@@ -201,17 +308,25 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 }
 
 func wineProgram(path string) string {
+	if !filepath.IsAbs(path) {
+		return ""
+	}
 	if suffix(path, ".app") {
-		for _, p := range []string{"Contents/MacOS/wine", "Contents/Resources/wine/bin/wine", "Contents/SharedSupport/CrossOver/bin/wine"} {
-			f := filepath.Join(path, p)
-			if program(f) {
-				return f
+		// Prefer a bundled CLI to the macOS entry point, which may just open a GUI.
+		for _, dir := range []string{"Contents/Resources/wine/bin", "Contents/SharedSupport/CrossOver/bin", "Contents/MacOS"} {
+			for _, name := range []string{"wine", "wine64"} {
+				if f := filepath.Join(path, dir, name); program(f) {
+					return f
+				}
 			}
 		}
 		return ""
 	}
-	if program(path) && strings.HasPrefix(strings.ToLower(filepath.Base(path)), "wine") {
-		return path
+	switch strings.ToLower(filepath.Base(path)) {
+	case "wine", "wine32", "wine64", "wine-stable", "wine-devel", "wine-staging":
+		if program(path) {
+			return path
+		}
 	}
 	return ""
 }

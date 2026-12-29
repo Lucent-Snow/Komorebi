@@ -82,6 +82,7 @@ type Game struct {
 	Note             string `json:",omitempty"`
 	Folder           string `json:",omitempty"`
 	Executable       string `json:",omitempty"`
+	WineLocale       string `json:",omitempty"`
 	Application      string `json:",omitempty"`
 	Archive          string `json:",omitempty"`
 	ExtraArchive     string `json:",omitempty"`
