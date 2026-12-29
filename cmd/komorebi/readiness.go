@@ -1,6 +1,11 @@
 package main
 
-import "time"
+import (
+	"os"
+	"time"
+
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
+)
 
 // Only the selected route's path crosses the worker boundary. Launches still
 // call Game.files directly and never rely on the shelf's optimistic cache.
@@ -29,7 +34,8 @@ func (t fileTarget) exists() bool {
 		return false
 	}
 	if t.dir {
-		return directory(t.path)
+		info, err := os.Stat(t.path)
+		return err == nil && info.IsDir() && !gamedir.IsDataless(info)
 	}
 	return regular(t.path)
 }

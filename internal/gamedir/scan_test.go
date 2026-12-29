@@ -19,6 +19,21 @@ func fixture(t testing.TB, dir, path, data string) string {
 	return name
 }
 
+func TestHasHeaderRequiresALocalFile(t *testing.T) {
+	dir := t.TempDir()
+	path := fixture(t, dir, "book.exe", "MZ")
+	if !HasHeader(path, "MZ") || HasHeader(path, "MZlong") || HasHeader(dir, "MZ") || IsLocalFile(nil) {
+		t.Fatal("invalid header or file type")
+	}
+	link := filepath.Join(dir, "link.exe")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	if HasHeader(link, "MZ") {
+		t.Fatal("read through a replacement symlink")
+	}
+}
+
 func TestMatcherBoundaries(t *testing.T) {
 	d := t.TempDir()
 	put := func(path, data string) string { return fixture(t, d, path, data) }

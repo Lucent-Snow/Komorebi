@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/Lucent-Snow/Komorebi/assets"
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 )
@@ -35,7 +36,7 @@ type photo struct {
 
 func readPhoto(path string, wide bool) *photo {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() >= 24<<20 {
+	if err != nil || !gamedir.IsLocalFile(info) || info.Size() <= 0 || info.Size() >= 24<<20 {
 		return &photo{}
 	}
 	f, err := os.Open(path)

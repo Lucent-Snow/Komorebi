@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,25 +40,15 @@ func sameFile(a, b string) bool {
 	return err == nil && os.SameFile(x, y)
 }
 
-func regular(path string) bool   { f, e := os.Stat(path); return e == nil && f.Mode().IsRegular() }
+func regular(path string) bool   { f, e := os.Stat(path); return e == nil && gamedir.IsLocalFile(f) }
 func directory(path string) bool { f, e := os.Stat(path); return e == nil && f.IsDir() }
 func program(path string) bool {
 	f, e := os.Stat(path)
-	return e == nil && f.Mode().IsRegular() && f.Mode().Perm()&0111 != 0
+	return e == nil && gamedir.IsLocalFile(f) && f.Mode().Perm()&0111 != 0
 }
 
 func suffix(p, s string) bool { return strings.HasSuffix(strings.ToLower(p), s) }
 func stem(s string) string    { return strings.TrimSuffix(filepath.Base(s), filepath.Ext(s)) }
-func magic(p, signature string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	b := make([]byte, len(signature))
-	_, err = io.ReadFull(f, b)
-	return err == nil && string(b) == signature
-}
 
 func (g *Game) wineFolder() string {
 	if g.Alternate != "" {
@@ -219,10 +208,10 @@ func (l *Library) addInBatch(g *Game, target string, folders importFolders) (*Ga
 		if sameFolder {
 			// A rescan repairs missing files without resetting manual choices.
 			g.Prefix = related.Prefix
-			if regular(related.Executable) && magic(related.Executable, "MZ") {
+			if gamedir.HasHeader(related.Executable, "MZ") {
 				g.Executable, g.Alternate = related.Executable, related.Alternate
 			}
-			if regular(related.Archive) && magic(related.Archive, "pf8") {
+			if gamedir.HasHeader(related.Archive, "pf8") {
 				g.Archive = related.Archive
 			}
 			if sameFile(g.Archive, related.ExtraArchive) {

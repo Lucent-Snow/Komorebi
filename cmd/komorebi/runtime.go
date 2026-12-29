@@ -88,7 +88,7 @@ func gameFile(folder, path string) bool {
 		return false
 	}
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
+	return err == nil && gamedir.IsLocalFile(info)
 }
 
 func (g *Game) modeTitle(mode string) string {
@@ -181,7 +181,7 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 		if err := r.verify(); err != nil {
 			return nil, err
 		}
-		if !magic(g.Archive, "pf8") {
+		if !gamedir.HasHeader(g.Archive, "pf8") {
 			return nil, errors.New("找不到完整的 PF8 资源，请检查游戏目录")
 		}
 		if !sameFile(filepath.Dir(g.Archive), g.Folder) {
@@ -205,7 +205,7 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 			return nil, errors.New("请先在设置中选择本机的 Wine 程序")
 		}
 		if !suffix(g.Executable, ".exe") || !pathPart(filepath.Base(g.Executable)) ||
-			!gameFile(g.wineFolder(), g.Executable) || !magic(g.Executable, "MZ") {
+			!gameFile(g.wineFolder(), g.Executable) || !gamedir.HasHeader(g.Executable, "MZ") {
 			return nil, errors.New("请选择游戏根目录内的 Windows 主程序，不能使用符号链接")
 		}
 		prefix := g.Prefix

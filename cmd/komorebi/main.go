@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
 	"github.com/Lucent-Snow/Komorebi/internal/playtest"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -284,7 +285,7 @@ func (a *App) chooseFile(kind string) {
 			case "wine":
 				a.setWine(path)
 			case "baseArchive", "patch":
-				if !sameFile(filepath.Dir(path), a.draft.Folder) || !magic(path, "pf8") {
+				if !sameFile(filepath.Dir(path), a.draft.Folder) || !gamedir.HasHeader(path, "pf8") {
 					a.message = "请选择同一游戏目录内的 PF8 资源"
 					return
 				}
@@ -294,7 +295,7 @@ func (a *App) chooseFile(kind string) {
 					a.draft.ExtraArchive = path
 				}
 			case "exe":
-				if !magic(path, "MZ") || !sameFile(filepath.Dir(path), a.draft.Folder) {
+				if !sameFile(filepath.Dir(path), a.draft.Folder) || !gamedir.HasHeader(path, "MZ") {
 					a.message = "请选择同一游戏目录下的 .exe"
 					return
 				}

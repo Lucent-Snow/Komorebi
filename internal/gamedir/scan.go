@@ -37,13 +37,20 @@ func canonical(path string) string {
 
 func localFile(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular() && !IsDataless(info)
+	return err == nil && IsLocalFile(info)
+}
+
+// IsLocalFile checks already obtained metadata without opening the file.
+// When links are not allowed the caller should pass the result of Lstat.
+func IsLocalFile(info os.FileInfo) bool {
+	return info != nil && info.Mode().IsRegular() && !IsDataless(info)
 }
 
 func hasExt(p, ext string) bool { return strings.EqualFold(filepath.Ext(p), ext) }
 func stem(s string) string      { return strings.TrimSuffix(filepath.Base(s), filepath.Ext(s)) }
 
-func magic(p, signature string) bool {
+// HasHeader refuses links, placeholders and special files before reading.
+func HasHeader(p, signature string) bool {
 	if !localFile(p) {
 		return false
 	}
@@ -144,7 +151,7 @@ func norm(s string) string {
 }
 
 func validExe(path string) bool {
-	return hasExt(path, ".exe") && !ignoreExe(path) && magic(path, "MZ")
+	return hasExt(path, ".exe") && !ignoreExe(path) && HasHeader(path, "MZ")
 }
 
 // Inspect checks one directory. A forced executable must also be a valid candidate.
@@ -198,13 +205,13 @@ func inspect(ctx context.Context, folder, forceExe, forceArchive string) (*Candi
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".pfs":
 			if forceArchive == "" {
-				if path := filepath.Join(folder, name); magic(path, "pf8") {
+				if path := filepath.Join(folder, name); HasHeader(path, "pf8") {
 					archives = append(archives, path)
 				}
 			}
 		case ".exe":
 			if forceExe == "" && !ignoreExe(name) {
-				if path := filepath.Join(folder, name); magic(path, "MZ") {
+				if path := filepath.Join(folder, name); HasHeader(path, "MZ") {
 					exes = append(exes, path)
 				}
 			}
@@ -264,7 +271,7 @@ func DiscoverContext(ctx context.Context, paths []string) Scan {
 			switch {
 			case validExe(path):
 				forceExe = path
-			case hasExt(path, ".pfs") && magic(path, "pf8"):
+			case hasExt(path, ".pfs") && HasHeader(path, "pf8"):
 				forceArchive = path
 			default:
 				report.Skipped++
