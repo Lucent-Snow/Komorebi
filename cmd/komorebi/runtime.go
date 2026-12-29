@@ -244,11 +244,14 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 // Keep backups outside the game folder. Only regular, physically contained files
 // are included. No restoration or deletion is done by the launcher.
 func (r Runtime) backup(g Game, now time.Time) (string, error) {
-	dirs := g.saveDirs(g.Mode)
+	dirs := r.saveDirs(g)
 	switch len(dirs) {
 	case 0:
 		return "", errors.New("尚未检测到这个版本的存档目录")
 	case 1:
+		if r.roamingLabel(dirs[0]) != "" {
+			return "", errors.New("请先在存档菜单核对 Wine 存档位置")
+		}
 		return r.backupAt(g, dirs[0], now)
 	default:
 		return "", errors.New("检测到多个存档目录，请先选择要备份的位置")
@@ -257,7 +260,7 @@ func (r Runtime) backup(g Game, now time.Time) (string, error) {
 
 func (r Runtime) backupAt(g Game, dir string, now time.Time) (string, error) {
 	// A menu choice may be stale. Rebuild the allowlist before opening it.
-	dirs := g.saveDirs(g.Mode)
+	dirs := r.saveDirs(g)
 	if !pathPart(g.ID) || !slices.Contains(dirs, dir) {
 		return "", errors.New("请选择当前版本可用的存档目录")
 	}

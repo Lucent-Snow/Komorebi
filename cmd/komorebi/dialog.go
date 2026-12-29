@@ -287,7 +287,7 @@ func (a *App) saveMenu(m *ui.Menu, g *Game) {
 		m.Item("副本已更改，请重新建立副本").Disabled(true)
 		return
 	}
-	dirs := g.saveDirs(g.Mode)
+	dirs := a.rt.saveDirs(*g)
 	backups := filepath.Join(a.rt.Data, "Backups", g.ID)
 	options := func(m *ui.Menu, dir string) {
 		// A second location can appear between opening the menu and making
@@ -299,14 +299,18 @@ func (a *App) saveMenu(m *ui.Menu, g *Game) {
 			a.backup(g, dir)
 		}
 	}
-	switch len(dirs) {
-	case 0:
+	switch {
+	case len(dirs) == 0:
 		m.Item("未检测到本版本的存档").Disabled(true)
-	case 1:
+	case len(dirs) == 1 && a.rt.roamingLabel(dirs[0]) == "":
 		options(m, dirs[0])
 	default:
 		for i, dir := range dirs {
-			label := fmt.Sprintf("%d · %s", i+1, g.saveLabel(dir))
+			name := a.rt.roamingLabel(dir)
+			if name == "" {
+				name = g.saveLabel(dir)
+			}
+			label := fmt.Sprintf("%d · %s", i+1, name)
 			m.Submenu(label, func(sub *ui.Menu) { options(sub, dir) }).Tooltip(dir)
 		}
 	}
