@@ -3,10 +3,24 @@
 package playtest
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
+
+func TestPlaceholderDirectory(t *testing.T) {
+	info, err := os.Lstat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Set SF_DATALESS only on the in-memory metadata, never on disk.
+	info.Sys().(*syscall.Stat_t).Flags |= 0x40000000
+	if checkEntry(fs.FileInfoToDirEntry(info)) == nil {
+		t.Fatal("accepted a cloud placeholder")
+	}
+}
 
 func TestAPFSCloneKeepsSource(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
