@@ -1,0 +1,19 @@
+Komorebi / 木漏日    Local development preview
+This preview contains no game data, cover pictures or Wine distribution.
+The app launches titles from the user's own folders. Optional catalog artwork
+is stored separately in the user's Application Support directory.
+
+MyGo 0.10.0, MIT
+https://github.com/egoist/mygo/tree/v0.10.0
+Module notices and the licenses for included Go dependencies accompany this file.
+
+The generated C interface shinki_emu.h is from ShinkiEMU CoreKit, Apache-2.0
+https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit/tree/d6606c3ba475ada1dc6947c883eb70a29b8c57e4/Source/FamilyApi/shinki-emu-abi
+The separate application ShinkiEMU Manager is not included.
+
+The Art3m1s native engine package is unmodified. MPL 2.0 and third-party
+terms and attribution are in Art3m1s/licenses in the application resources.
+The corresponding source, adapter, version and build metadata can be found at
+https://github.com/Project-Shinkirou/art3m1s-core/tree/662ba51a248079b46b9175d4debf8cacd1781c30
+https://github.com/Project-Shinkirou/art3m1s-core/releases/tag/snapshot-eead53799b3a-shinki-17
+https://github.com/Alphaly2K/art3m1s-core/tree/eead53799b3add392d8acd7a6f15a26e59147330

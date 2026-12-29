@@ -1,0 +1,202 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
+)
+
+func canonical(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return filepath.Clean(abs)
+}
+
+func sameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+func regular(path string) bool   { f, e := os.Stat(path); return e == nil && f.Mode().IsRegular() }
+func directory(path string) bool { f, e := os.Stat(path); return e == nil && f.IsDir() }
+func program(path string) bool {
+	f, e := os.Stat(path)
+	return e == nil && f.Mode().IsRegular() && f.Mode().Perm()&0111 != 0
+}
+
+func suffix(p, s string) bool { return strings.HasSuffix(strings.ToLower(p), s) }
+func stem(s string) string    { return strings.TrimSuffix(filepath.Base(s), filepath.Ext(s)) }
+func magic(p, signature string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, len(signature))
+	_, err = io.ReadFull(f, b)
+	return err == nil && string(b) == signature
+}
+
+func (g *Game) wineFolder() string {
+	if g.Alternate != "" {
+		return g.Alternate
+	}
+	return g.Folder
+}
+
+func (g *Game) files() bool {
+	if g.Folder == "" {
+		return false
+	}
+	switch g.Mode {
+	case native:
+		return regular(g.Archive)
+	case wine:
+		return regular(g.Executable)
+	case mac:
+		return directory(g.Application)
+	}
+	return directory(g.Folder)
+}
+
+// Removing a folder association never removes games or saves. A separately
+// installed compatibility environment can be reused when the original returns.
+func (g *Game) detach() {
+	g.Folder, g.Archive, g.ExtraArchive, g.Application, g.Executable = "", "", "", "", ""
+	g.Mode, g.Engine, g.Probe = "", "", ""
+}
+
+func (g *Game) choices() []string {
+	if g.Folder == "" {
+		return nil
+	}
+	var result []string
+	if g.Archive != "" {
+		result = append(result, native)
+	}
+	if g.Executable != "" {
+		result = append(result, wine)
+	}
+	if g.Application != "" {
+		result = append(result, mac)
+	}
+	return result
+}
+
+func fromCandidate(c *gamedir.Candidate) *Game {
+	if c == nil {
+		return nil
+	}
+	g := newGame(match(stem(c.Application), stem(c.Archive), stem(c.Executable), filepath.Base(c.Folder)))
+	g.Folder, g.Executable, g.Archive, g.Application = c.Folder, c.Executable, c.Archive, c.Application
+	g.Engine, g.Cover, g.Banner, g.Mode = c.Engine, c.Cover, c.Banner, c.Mode
+	if g.Title == "" {
+		g.Title = filepath.Base(c.Folder)
+		if c.Application != "" {
+			g.Title = stem(c.Application)
+		}
+	}
+	return g
+}
+
+func inspect(folder, forceExe string) (*Game, error) {
+	c, err := gamedir.Inspect(folder, forceExe)
+	return fromCandidate(c), err
+}
+
+type Scan struct {
+	Items    []*Game
+	Skipped  int
+	Problems []string
+}
+
+func discover(paths []string) Scan {
+	s := gamedir.Discover(paths)
+	out := Scan{Skipped: s.Skipped, Problems: s.Problems}
+	for _, c := range s.Items {
+		out.Items = append(out.Items, fromCandidate(c))
+	}
+	return out
+}
+
+func (l *Library) add(g *Game, target string) (*Game, bool, error) {
+	var related *Game
+	var candidates int
+	for _, old := range l.Games {
+		if sameFile(old.Folder, g.Folder) || old.Folder != "" && sameFile(old.Alternate, g.Folder) {
+			if target != "" && target != old.ID {
+				return nil, false, fmt.Errorf("此目录已关联「%s」", old.Title)
+			}
+			return old, false, nil
+		}
+		if target == "" && old.ArtID != "" && old.ArtID == g.ArtID && (old.Folder == "" || !directory(old.Folder)) {
+			candidates++
+			related = old
+		}
+	}
+	if target != "" {
+		related = l.game(target)
+		if related == nil {
+			return nil, false, fmt.Errorf("条目已移除")
+		}
+		if g.ArtID != "" && related.ArtID != "" && g.ArtID != related.ArtID {
+			return nil, false, fmt.Errorf("识别为「%s」，请检查所选目录", g.Title)
+		}
+	}
+	if candidates > 1 {
+		return nil, false, fmt.Errorf("找到多条《%s》记录，请从作品详情关联", g.Title)
+	}
+	if related != nil {
+		if g.Alternate == "" && suffix(g.Executable, ".exe") && g.Archive != "" && related.Alternate != "" &&
+			sameFile(filepath.Join(related.Prefix, "dosdevices", "t:"), related.Alternate) &&
+			regular(filepath.Join(related.Alternate, filepath.Base(g.Executable))) {
+			g.Alternate = related.Alternate
+			g.Prefix = related.Prefix
+			g.Executable = filepath.Join(g.Alternate, filepath.Base(g.Executable))
+		}
+		related.Folder = g.Folder
+		related.Executable = g.Executable
+		related.Engine = g.Engine
+		related.Probe = g.Probe
+		related.Archive = g.Archive
+		related.ExtraArchive = ""
+		related.Application = g.Application
+		related.Mode = g.Mode
+		related.Alternate = g.Alternate
+		related.Prefix = g.Prefix
+		if !regular(related.Cover) {
+			related.Cover = g.Cover
+		}
+		if !regular(related.Banner) {
+			related.Banner = g.Banner
+		}
+		if related.ArtID == "" {
+			related.ArtID = g.ArtID
+		}
+		return related, true, nil
+	}
+	l.Games = append([]*Game{g}, l.Games...)
+	return g, true, nil
+}

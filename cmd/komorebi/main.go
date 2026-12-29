@@ -1,0 +1,533 @@
+package main
+
+import (
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Lucent-Snow/Komorebi/internal/playtest"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+type App struct {
+	win                   *mygo.Window
+	lib                   *Library
+	rt                    Runtime
+	page, query, selected string
+	search                ui.Handle
+	scroller              ui.ScrollState
+	sheet                 string
+	sheetOpen             bool
+	draft                 Game
+	busy                  string
+	message               string
+	ready                 map[string]bool
+	coreErr               string
+	images                map[string]*photo
+	stamp                 uint64
+	active                *playing
+	testProfile           bool
+}
+
+type playing struct {
+	ID, Mode string
+	Since    time.Time
+	PID      int
+	Hidden   bool
+}
+
+func newApp(l *Library, r Runtime) *App {
+	a := &App{coreErr: "校验中", lib: l, rt: r, page: "library", images: map[string]*photo{}}
+	a.refresh()
+	return a
+}
+
+func (a *App) refresh() {
+	a.ready = map[string]bool{}
+	for _, g := range a.lib.Games {
+		a.ready[g.ID] = g.files()
+	}
+}
+
+func (a *App) show() {
+	if a.win == nil {
+		return
+	}
+	if a.win.IsMinimized() {
+		a.win.Restore()
+	}
+	a.win.Show()
+	a.win.Focus()
+	mygo.App.Focus()
+}
+
+func (a *App) persist() {
+	a.refresh()
+	if err := a.lib.save(a.rt.Data); err != nil {
+		a.message = "无法写入游戏库 · " + err.Error()
+	}
+}
+
+func (a *App) navigate(page string) {
+	a.page = page
+	a.query = ""
+	a.selected = ""
+	a.sheetOpen = false
+	a.scroller.Y = 0
+}
+
+func (a *App) openSheet(kind string, g *Game) {
+	a.sheet = kind
+	a.sheetOpen = true
+	if g != nil {
+		a.selected = g.ID
+		a.draft = *g
+	}
+}
+
+func (a *App) favorite(g *Game) {
+	g.Favorite = !g.Favorite
+	a.persist()
+}
+
+func (a *App) feature(g *Game) {
+	a.lib.Featured = g.ID
+	a.navigate("library")
+	a.lib.InstalledOnly = false
+	a.persist()
+}
+
+func (a *App) switching(g *Game, mode string) {
+	if a.active != nil && a.active.ID == g.ID {
+		a.message = "游戏退出后可以更换运行方式"
+		return
+	}
+	g.Mode = mode
+	a.persist()
+}
+
+func (a *App) apply() {
+	g := a.lib.game(a.draft.ID)
+	if g == nil {
+		return
+	}
+	t := strings.TrimSpace(a.draft.Title)
+	if t == "" {
+		a.message = "请填写游戏名称"
+		return
+	}
+	g.Title = t
+	g.Original = strings.TrimSpace(a.draft.Original)
+	g.Brand = strings.TrimSpace(a.draft.Brand)
+	g.Note = strings.TrimSpace(a.draft.Note)
+	g.Cover = a.draft.Cover
+	g.Banner = a.draft.Banner
+	if g.Alternate == "" {
+		g.Executable = a.draft.Executable
+	}
+	a.sheet = "detail"
+	a.persist()
+}
+
+func (a *App) askFolder(target string) {
+	if a.busy != "" {
+		return
+	}
+	opts := mygo.OpenDialogOptions{Parent: a.win, Directory: true, Multiple: target == "", Title: "选择解压后的游戏文件夹", ButtonLabel: "添加游戏", Message: "直接使用原目录，也可以选择存放多款游戏的上级文件夹。"}
+	if target != "" {
+		opts.Title = "关联本机游戏"
+		opts.ButtonLabel = "关联"
+		opts.Message = "选择包含游戏主程序或资源文件的目录。已有进度和游玩记录会保留。"
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		a.win.Update(func() {
+			if err != nil {
+				a.message = err.Error()
+			} else if len(paths) > 0 {
+				a.scan(paths, target)
+			}
+		})
+	}()
+}
+
+func (a *App) chooseFile(kind string) {
+	opts := mygo.OpenDialogOptions{Parent: a.win, ButtonLabel: "选择"}
+	switch kind {
+	case "cover", "hero":
+		opts.Title = "选择本机图片"
+		opts.Filters = []mygo.FileFilter{{Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp"}}}
+	case "baseArchive", "patch":
+		opts.Title = "选择游戏目录内的 PFS 文件"
+		opts.DefaultPath = a.draft.Folder
+		opts.Filters = []mygo.FileFilter{{Name: "PFS 资源", Extensions: []string{"pfs"}}}
+	case "exe":
+		opts.Title = "选择游戏启动程序"
+		opts.DefaultPath = a.draft.Folder
+		opts.Filters = []mygo.FileFilter{{Name: "Windows 主程序", Extensions: []string{"exe"}}}
+	case "wine":
+		opts.Title = "选择 Wine 应用或可执行文件"
+		opts.Message = "只选择你信任的 Wine 程序。"
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		a.win.Update(func() {
+			if err != nil {
+				a.message = err.Error()
+				return
+			}
+			if len(paths) == 0 {
+				return
+			}
+			path := canonical(paths[0])
+			switch kind {
+			case "wine":
+				exe := wineProgram(path)
+				if exe == "" {
+					a.message = "未识别到 Wine 可执行文件"
+					return
+				}
+				a.lib.WinePath = exe
+				a.persist()
+			case "baseArchive", "patch":
+				if !sameFile(filepath.Dir(path), a.draft.Folder) || !magic(path, "pf8") {
+					a.message = "请选择同一游戏目录内的 PF8 资源"
+					return
+				}
+				if kind == "baseArchive" {
+					a.draft.Archive = path
+				} else {
+					a.draft.ExtraArchive = path
+				}
+			case "exe":
+				if !magic(path, "MZ") || !sameFile(filepath.Dir(path), a.draft.Folder) {
+					a.message = "请选择同一游戏目录下的 .exe"
+					return
+				}
+				a.draft.Executable = path
+			default:
+				delete(a.images, path)
+				if a.bitmap(path) == nil {
+					a.message = "无法读取图片，请选择较小的 JPG、PNG 或 WebP"
+					return
+				}
+				if kind == "cover" {
+					a.draft.Cover = path
+				} else {
+					a.draft.Banner = path
+				}
+			}
+		})
+	}()
+}
+
+func (a *App) scan(paths []string, target string) {
+	if a.busy != "" || a.active != nil {
+		a.message = "请先结束当前操作或游戏"
+		return
+	}
+	a.busy = "正在识别…"
+	go func() {
+		result := discover(paths)
+		a.rt.probe(result.Items)
+		a.win.Update(func() { a.busy = ""; a.integrate(result, target) })
+	}()
+}
+
+func (a *App) integrate(result Scan, target string) {
+	if len(result.Items) == 0 {
+		a.message = "没有找到游戏，请选择含 .exe、PF8 资源或 .app 的目录"
+		if len(result.Problems) > 0 {
+			a.message = "读取失败 · " + result.Problems[0]
+		}
+		return
+	}
+	if target != "" && len(result.Items) != 1 {
+		a.message = "发现多款游戏，请直接选择其中一款的目录"
+		return
+	}
+	count := 0
+	var first *Game
+	for _, item := range result.Items {
+		g, changed, err := a.lib.add(item, target)
+		if err != nil {
+			if target == "" && len(result.Items) > 1 {
+				result.Skipped++
+				continue
+			}
+			a.message = err.Error()
+			return
+		}
+		if first == nil {
+			first = g
+		}
+		if changed {
+			count++
+		}
+	}
+	if target == "" {
+		a.navigate("library")
+		a.lib.InstalledOnly = false
+	}
+	if first != nil {
+		a.lib.Featured = first.ID
+	}
+	if target != "" {
+		a.openSheet("detail", first)
+	}
+	if count == 0 {
+		a.message = "游戏已在库中"
+	} else {
+		a.message = fmt.Sprintf("已关联 %d 款本机游戏", count)
+	}
+	if result.Skipped > 0 || len(result.Problems) > 0 {
+		a.message += " · 部分项目已跳过"
+	}
+	a.persist()
+}
+
+func (a *App) backup(g *Game) {
+	if a.busy != "" || a.active != nil {
+		a.message = "请先退出游戏再备份"
+		return
+	}
+	a.busy = "正在备份…"
+	game := *g
+	go func() {
+		path, err := a.rt.backup(game, time.Now())
+		a.win.Update(func() {
+			a.busy = ""
+			if err != nil {
+				a.message = err.Error()
+			} else {
+				a.message = "存档备份已保存"
+				mygo.Shell.ShowItemInFolder(path)
+			}
+		})
+	}()
+}
+
+func (a *App) launch(g *Game, confirmed bool) {
+	if a.active != nil {
+		a.message = "已有一款游戏在运行"
+		return
+	}
+	if a.busy != "" {
+		return
+	}
+	if !g.files() {
+		a.askFolder(g.ID)
+		return
+	}
+	if g.Mode == wine && !program(a.lib.WinePath) {
+		a.openSheet("settings", nil)
+		a.message = "此游戏需要先选择 Wine"
+		return
+	}
+	if g.Mode == wine && !confirmed && g.Alternate == "" {
+		a.openSheet("confirm", g)
+		return
+	}
+	game := *g
+	bin := a.lib.WinePath
+	var trial playtest.Session
+	if a.testProfile {
+		var err error
+		trial, err = playtest.Start(a.rt.Data, game.ID, game.Folder, game.Mode, game.DoubleResolution, game.ExtraArchive != "")
+		if err != nil {
+			a.message = err.Error()
+			return
+		}
+	}
+	a.busy = "正在启动…"
+	a.sheetOpen = false
+	go func() {
+		cmd, err := a.rt.command(game, bin)
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			if a.testProfile {
+				err = errors.Join(err, trial.Finish(a.rt.Data, false))
+			}
+			a.win.Update(func() { a.busy = ""; a.message = "启动失败 · " + err.Error() })
+			return
+		}
+		start := time.Now()
+		playing := &playing{game.ID, game.Mode, start, cmd.Process.Pid, false}
+		a.win.Update(func() {
+			a.busy = ""
+			a.active = playing
+			if a.lib.Minimize {
+				playing.Hidden = true
+				a.win.Minimize()
+			}
+		})
+		waitErr := cmd.Wait()
+		duration := time.Since(start)
+		var recordErr error
+		if a.testProfile {
+			recordErr = trial.Finish(a.rt.Data, true)
+		}
+		a.win.Update(func() {
+			a.active = nil
+			if playing.Hidden {
+				a.show()
+			}
+			if recordErr != nil {
+				a.message = recordErr.Error()
+				return
+			}
+			if waitErr != nil && duration < 10*time.Second {
+				a.message = "启动未成功，请检查游戏版本或运行环境"
+				return
+			}
+			if waitErr != nil {
+				a.message = "游戏意外结束，已记录本次时长"
+			} else {
+				a.message = "本次游玩 " + clockText(int64(duration.Seconds()))
+			}
+			a.lib.finish(game.ID, game.Mode, start, duration)
+			a.persist()
+		})
+	}()
+}
+
+func (a *App) window() {
+	title := "木漏日 · Komorebi"
+	if a.testProfile {
+		title = "木漏日 · 实测副本 " + filepath.Base(filepath.Dir(a.rt.Data))
+		a.message = "实测副本 · 请选择启动路线，使用新存档位"
+	}
+	a.win = mygo.NewWindow(mygo.WindowOptions{Title: title, Width: 1230, Height: 818, MinWidth: 920, MinHeight: 625, TitleBarStyle: mygo.TitleBarHidden, TrafficLightPosition: &mygo.Point{X: 19, Y: 17}, StateKey: "library-v1", Content: ui.View(a.view)})
+	a.win.OnFileDrop(func(e *mygo.FileDropEvent) {
+		paths := append([]string(nil), e.Paths...)
+		a.win.Update(func() {
+			if !a.sheetOpen {
+				a.scan(paths, "")
+			} else {
+				a.message = "关闭弹窗后即可拖入游戏"
+			}
+		})
+	})
+	a.win.OnFocus(func() { a.win.Update(a.refresh) })
+	a.win.OnClose(func(e *mygo.CloseEvent) {
+		if a.active != nil || a.busy != "" {
+			e.PreventDefault()
+			a.win.Minimize()
+		}
+	})
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if a.active != nil || a.busy != "" {
+			e.PreventDefault()
+			a.show()
+			a.win.Update(func() { a.message = "请先退出游戏或等待当前操作完成" })
+		}
+	})
+	a.win.Show()
+	a.win.Focus()
+	go func() {
+		err := a.rt.verify()
+		a.win.Update(func() {
+			if err != nil {
+				a.coreErr = err.Error()
+			} else {
+				a.coreErr = ""
+			}
+		})
+	}()
+}
+
+func defaultPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	return filepath.Join(dir, "Komorebi")
+}
+
+func main() {
+	profile := flag.String("profile", defaultPath(), "本地游戏库路径")
+	index := flag.String("catalog", "", "从本机作品清单建立未关联条目")
+	art := flag.String("art", "", "本机封面目录")
+	local := flag.String("local", "", "关联本机游戏目录")
+	bench := flag.String("compat", "", "使用已配置的中文兼容环境")
+	verify := flag.Bool("verify", false, "验证播放器和内核")
+	trial := flag.Bool("playtest", false, "记录独立副本的启动路线")
+	flag.Parse()
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	dir := canonical(*profile)
+	if dir == "" {
+		log.Fatal("无效的游戏库目录")
+	}
+	rt := runtimeFor(exe, dir)
+	if *verify {
+		if err = rt.verify(); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("KomorebiPlayer + ARTEMIS · SHA-256 OK")
+		return
+	}
+	works, err = loadTitles(dir)
+	if err != nil {
+		log.Print(err)
+	}
+	l, err := loadLibrary(dir)
+	if *index != "" || *local != "" {
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = importCatalog(l, rt, *index, *art, *local, *bench); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("作品 %d\n", len(l.Games))
+		return
+	}
+	name := "木漏日"
+	if dir != canonical(defaultPath()) {
+		digest := sha256.Sum256([]byte(dir))
+		name += fmt.Sprintf("-%x", digest[:5])
+	}
+	mygo.App.SetName(name)
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	if err != nil {
+		mygo.App.WhenReady(func() {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageError, Message: "无法加载游戏库，原文件已保留", Detail: errors.Join(err, errors.New(dir)).Error()})
+			mygo.App.Quit()
+		})
+	} else {
+		a := newApp(l, rt)
+		a.testProfile = *trial
+		mygo.App.OnSecondInstance(func([]string, string) { a.show() })
+		mygo.App.WhenReady(a.window)
+	}
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func reveal(g *Game) {
+	if g.Mode == mac {
+		mygo.Shell.ShowItemInFolder(g.Application)
+		return
+	}
+	dir := g.Folder
+	if g.Mode == wine {
+		dir = g.wineFolder()
+	}
+	if directory(dir) {
+		_ = mygo.Shell.OpenPath(dir)
+	}
+}

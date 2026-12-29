@@ -1,0 +1,65 @@
+name: Komorebi checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  public-tree:
+    name: Public files and report history
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use validation tools from the target branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git checkout --detach "$BASE"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Validate pull request objects
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TIP: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/public_tree.py "$TIP"
+          go run ./cmd/compat review --allow-code --base "$BASE" --head "$TIP"
+      - name: Validate main
+        if: github.event_name == 'push'
+        run: |
+          python3 scripts/public_tree.py HEAD
+          make check-reports
+      - name: Run portable tests without personal files
+        run: make test
+
+  mac:
+    name: Apple Silicon · build and test
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the merge result on macOS
+        run: |
+          test "$(uname -m)" = arm64
+          make demo
+          make check
+      - name: Verify the signed local bundle against the pinned release
+        if: github.event_name == 'push'
+        run: make smoke
