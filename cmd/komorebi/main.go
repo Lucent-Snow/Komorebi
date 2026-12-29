@@ -23,6 +23,7 @@ type App struct {
 	page, query, selected string
 	search                ui.Handle
 	scroller              ui.ScrollState
+	viewport              shelfViewport
 	sheet                 string
 	sheetOpen             bool
 	draft                 Game

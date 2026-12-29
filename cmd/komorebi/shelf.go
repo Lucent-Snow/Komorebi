@@ -453,26 +453,51 @@ func (a *App) listItem(c *ui.Context, s metrics, g *Game) {
 }
 
 func (a *App) history(c *ui.Context, rows []*Game, s metrics) {
-	ids := map[string]bool{}
+	// Only the matching plays determine date boundaries. A virtual row may
+	// be built on its own or before the row immediately above it.
+	if a.viewport.games == nil {
+		a.viewport.games = make(map[string]*Game, len(rows))
+	}
+	games := a.viewport.games
+	clear(games)
 	for _, g := range rows {
-		ids[g.ID] = true
+		games[g.ID] = g
 	}
-	if len(rows) == 0 {
-		a.empty(c, s)
-		return
-	}
-	lastDay := ""
-	for i, p := range a.lib.History {
-		if !ids[p.GameID] {
-			continue
+	history := a.lib.History
+	matches := a.viewport.matches[:0]
+	for i, p := range history {
+		if games[p.GameID] != nil {
+			matches = append(matches, i)
 		}
-		g := a.lib.game(p.GameID)
+	}
+	a.viewport.matches = matches
+	key := func(i int) any {
+		if len(matches) == 0 {
+			return -1
+		}
+		j := matches[i]
+		p := history[j]
+		// Two launches of the same game may share a timestamp. The position
+		// from the end also stays the same when a new play is prepended.
+		return fmt.Sprintf("play-%d-%d-%s", len(history)-j, p.Start, p.GameID)
+	}
+	a.virtualList(c, s, 0, max(1, len(matches))).ItemKey(key).Rows(func(row ui.ListRow) {
+		if len(matches) == 0 {
+			a.empty(c, s)
+			return
+		}
+		i := row.Index
+		p := history[matches[i]]
+		g := games[p.GameID]
 		day, clock := dayAndTime(p.Start)
-		if day != lastDay {
-			txt(c, day, 16, 650, palette(c).ink).Margin(6, 0, 12)
-			lastDay = day
+		previous := ""
+		if i > 0 {
+			previous, _ = dayAndTime(history[matches[i-1]].Start)
 		}
-		b := base(c.Key(fmt.Sprintf("play-%d", i)), g.Title).Height(74).Justify(ui.Start).Gap(15).Radius(10).PaddingX(12)
+		if day != previous {
+			txt(c, day, 16, 650, palette(c).ink).Margin(6, 0, 12)
+		}
+		b := base(c.Key("play"), g.Title).Height(74).Justify(ui.Start).Gap(15).Radius(10).PaddingX(12)
 		if b.Hovered() {
 			b.Background(palette(c).ice)
 		}
@@ -484,5 +509,5 @@ func (a *App) history(c *ui.Context, rows []*Game, s metrics) {
 			txt(c, clockText(p.Seconds), 13, 550, palette(c).body).Width(100)
 			icon(c, "right", 15, palette(c).muted)
 		})
-	}
+	})
 }

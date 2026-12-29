@@ -63,52 +63,7 @@ func (a *App) view(c *ui.Context) {
 		a.sidebar(c, s)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			a.top(c, s, rows)
-			ui.Scroll(c.Key("scroll")).TrackScroll(&a.scroller).Grow(1).Padding(0, s.pad, 46).Children(func() {
-				if len(a.lib.Games) == 0 {
-					a.welcome(c, s)
-					return
-				}
-				if a.page == "library" && a.query == "" {
-					g := a.lib.game(a.lib.Featured)
-					if g == nil || a.lib.InstalledOnly && !a.ready[g.ID] {
-						g = nil
-						for _, row := range rows {
-							if a.ready[row.ID] {
-								g = row
-								break
-							}
-						}
-						if g == nil && len(rows) > 0 {
-							g = rows[0]
-						}
-					}
-					if g != nil {
-						a.hero(c, s, g)
-					}
-				}
-				if a.page == "recent" {
-					a.history(c, rows, s)
-					return
-				}
-				a.shelfHeader(c, s, len(rows))
-				if len(rows) == 0 {
-					a.empty(c, s)
-					return
-				}
-				if a.lib.List {
-					for _, g := range rows {
-						a.listItem(c, s, g)
-					}
-				} else {
-					for i := 0; i < len(rows); i += s.cols {
-						ui.Row(c.Key("row"+rows[i].ID)).Gap(s.gap).Margin(0, 0, 23, 0).AlignItems(ui.Start).Shrink(0).Children(func() {
-							for _, g := range rows[i:min(i+s.cols, len(rows))] {
-								a.card(c, s, g)
-							}
-						})
-					}
-				}
-			})
+			a.shelf(c, rows, s)
 		})
 	})
 	a.dialogs(c, s)
