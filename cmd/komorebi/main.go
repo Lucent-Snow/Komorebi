@@ -394,6 +394,16 @@ func (a *App) integrate(result Scan, target string) {
 		}
 		return
 	}
+	// Existing games are updated in place. Refresh only the open draft's
+	// links, and only after the new association was saved successfully.
+	if a.sheetOpen && (a.sheet == "edit" || a.sheet == "render") {
+		for i, g := range previous.Games {
+			if g.ID == a.draft.ID {
+				a.draft.followRelink(&previousGames[i], g)
+				break
+			}
+		}
+	}
 	a.refreshLinks(linked)
 	if showImported {
 		a.navigate("library")
@@ -404,6 +414,29 @@ func (a *App) integrate(result Scan, target string) {
 	if result.Skipped > 0 || len(result.Problems) > 0 {
 		a.message += " · 部分项目已跳过"
 	}
+}
+
+// Program and archive selections belong to one folder. Custom artwork can
+// live anywhere. Leave notes and all other unsaved preferences untouched.
+func (d *Game) followRelink(old, linked *Game) {
+	moved := old.Folder != linked.Folder
+	if moved || old.Alternate != linked.Alternate || d.Executable == old.Executable {
+		d.Executable = linked.Executable
+	}
+	if moved || d.Archive == old.Archive {
+		d.Archive = linked.Archive
+	}
+	if moved || d.ExtraArchive == old.ExtraArchive {
+		d.ExtraArchive = linked.ExtraArchive
+	}
+	if d.Cover == old.Cover {
+		d.Cover = linked.Cover
+	}
+	if d.Banner == old.Banner {
+		d.Banner = linked.Banner
+	}
+	d.Folder, d.Application, d.Alternate, d.Prefix = linked.Folder, linked.Application, linked.Alternate, linked.Prefix
+	d.ArtID, d.Mode, d.Engine, d.Probe = linked.ArtID, linked.Mode, linked.Engine, linked.Probe
 }
 
 func (a *App) backup(g *Game, dir string) {
