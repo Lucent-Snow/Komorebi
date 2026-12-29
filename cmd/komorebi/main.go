@@ -32,6 +32,7 @@ type App struct {
 	ready                 map[string]bool
 	coreErr               string
 	images                map[string]*photo
+	loadingImage          bool
 	stamp                 uint64
 	active                *playing
 	testProfile           bool
