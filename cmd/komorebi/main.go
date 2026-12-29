@@ -343,9 +343,13 @@ func (a *App) integrate(result Scan, target string) {
 	for i, g := range previous.Games {
 		previousGames[i] = *g
 	}
+	var folders importFolders
+	if len(result.Items) > 1 {
+		folders = make(importFolders, len(previous.Games)+len(result.Items))
+	}
 	var linked []*Game
 	for _, item := range result.Items {
-		g, changed, err := a.lib.add(item, target)
+		g, changed, err := a.lib.addInBatch(item, target, folders)
 		if err != nil {
 			if target == "" && len(result.Items) > 1 {
 				result.Skipped++

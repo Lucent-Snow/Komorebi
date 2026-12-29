@@ -129,13 +129,58 @@ func discover(paths []string) Scan {
 	return out
 }
 
+// A batch of discovered games sees the same shelf paths many times. Keep
+// both hits and misses only for that merge. Single imports use the live checks.
+type importFolders map[string]folderIdentity
+
+type folderIdentity struct {
+	clean string
+	info  os.FileInfo
+}
+
+func (folders importFolders) lookup(path string) folderIdentity {
+	f, ok := folders[path]
+	if !ok {
+		f.clean = filepath.Clean(path)
+		f.info, _ = os.Stat(path)
+		folders[path] = f
+	}
+	return f
+}
+
+func (folders importFolders) same(a, b string) bool {
+	if folders == nil {
+		return sameFile(a, b)
+	}
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	x, y := folders.lookup(a), folders.lookup(b)
+	return x.clean == y.clean || x.info != nil && y.info != nil && os.SameFile(x.info, y.info)
+}
+
+func (folders importFolders) directory(path string) bool {
+	if folders == nil {
+		return directory(path)
+	}
+	f := folders.lookup(path).info
+	return f != nil && f.IsDir()
+}
+
 func (l *Library) add(g *Game, target string) (*Game, bool, error) {
+	return l.addInBatch(g, target, nil)
+}
+
+func (l *Library) addInBatch(g *Game, target string, folders importFolders) (*Game, bool, error) {
 	l.search = nil
 	var related *Game
 	var candidates int
 	for _, old := range l.Games {
-		sameFolder := sameFile(old.Folder, g.Folder)
-		if sameFolder || old.Folder != "" && sameFile(old.Alternate, g.Folder) {
+		sameFolder := folders.same(old.Folder, g.Folder)
+		if sameFolder || old.Folder != "" && folders.same(old.Alternate, g.Folder) {
 			if target != "" && target != old.ID {
 				return nil, false, fmt.Errorf("此目录已关联「%s」", old.Title)
 			}
@@ -143,7 +188,7 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 				return old, false, nil
 			}
 		}
-		if target == "" && old.ArtID != "" && old.ArtID == g.ArtID && (old.Folder == "" || !directory(old.Folder)) {
+		if target == "" && old.ArtID != "" && old.ArtID == g.ArtID && (old.Folder == "" || !folders.directory(old.Folder)) {
 			candidates++
 			related = old
 		}
@@ -162,7 +207,7 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 	}
 	if related != nil {
 		before := *related
-		sameFolder := sameFile(related.Folder, g.Folder)
+		sameFolder := folders.same(related.Folder, g.Folder)
 		if sameFolder {
 			// A rescan repairs missing files without resetting manual choices.
 			g.Prefix = related.Prefix
