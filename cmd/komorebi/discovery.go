@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
@@ -145,11 +146,14 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 	var related *Game
 	var candidates int
 	for _, old := range l.Games {
-		if sameFile(old.Folder, g.Folder) || old.Folder != "" && sameFile(old.Alternate, g.Folder) {
+		sameFolder := sameFile(old.Folder, g.Folder)
+		if sameFolder || old.Folder != "" && sameFile(old.Alternate, g.Folder) {
 			if target != "" && target != old.ID {
 				return nil, false, fmt.Errorf("此目录已关联「%s」", old.Title)
 			}
-			return old, false, nil
+			if target == "" || !sameFolder {
+				return old, false, nil
+			}
 		}
 		if target == "" && old.ArtID != "" && old.ArtID == g.ArtID && (old.Folder == "" || !directory(old.Folder)) {
 			candidates++
@@ -169,6 +173,27 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 		return nil, false, fmt.Errorf("找到多条《%s》记录，请从作品详情关联", g.Title)
 	}
 	if related != nil {
+		before := *related
+		sameFolder := sameFile(related.Folder, g.Folder)
+		if sameFolder {
+			// A rescan repairs missing files without resetting manual choices.
+			g.Prefix = related.Prefix
+			if regular(related.Executable) && magic(related.Executable, "MZ") {
+				g.Executable, g.Alternate = related.Executable, related.Alternate
+			}
+			if regular(related.Archive) && magic(related.Archive, "pf8") {
+				g.Archive = related.Archive
+			}
+			if sameFile(g.Archive, related.ExtraArchive) {
+				return nil, false, fmt.Errorf("识别到的文件是原附加补丁，请在原生设置中选择基础归档")
+			}
+			if g.Archive != "" {
+				g.ExtraArchive = related.ExtraArchive
+			}
+			if slices.Contains(g.choices(), related.Mode) {
+				g.Mode = related.Mode
+			}
+		}
 		if g.Alternate == "" && suffix(g.Executable, ".exe") && g.Archive != "" && related.Alternate != "" &&
 			sameFile(filepath.Join(related.Prefix, "dosdevices", "t:"), related.Alternate) &&
 			regular(filepath.Join(related.Alternate, filepath.Base(g.Executable))) {
@@ -176,12 +201,15 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 			g.Prefix = related.Prefix
 			g.Executable = filepath.Join(g.Alternate, filepath.Base(g.Executable))
 		}
+		if sameFolder && related.Alternate != "" && g.Alternate == "" {
+			return nil, false, fmt.Errorf("独立 Wine 环境中的主程序已失效，请检查兼容环境")
+		}
 		related.Folder = g.Folder
 		related.Executable = g.Executable
 		related.Engine = g.Engine
 		related.Probe = g.Probe
 		related.Archive = g.Archive
-		related.ExtraArchive = ""
+		related.ExtraArchive = g.ExtraArchive
 		related.Application = g.Application
 		related.Mode = g.Mode
 		related.Alternate = g.Alternate
@@ -195,7 +223,7 @@ func (l *Library) add(g *Game, target string) (*Game, bool, error) {
 		if related.ArtID == "" {
 			related.ArtID = g.ArtID
 		}
-		return related, true, nil
+		return related, *related != before, nil
 	}
 	l.Games = append([]*Game{g}, l.Games...)
 	return g, true, nil
