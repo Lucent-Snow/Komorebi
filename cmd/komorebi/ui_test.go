@@ -239,13 +239,19 @@ func TestEditAndRemove(t *testing.T) {
 	if g.Title != "作品甲" {
 		t.Fatal(g.Title)
 	}
-	click("从游戏库移除")
+	click("更多操作")
+	if err := tt.ChooseMenuItem("从游戏库移除…"); err != nil {
+		t.Fatal(err)
+	}
 	click("取消")
 	if len(l.Games) != 1 {
 		t.Fatal("cancel failed")
 	}
 	click("详情 · 作品甲")
-	click("从游戏库移除")
+	click("更多操作")
+	if err := tt.ChooseMenuItem("从游戏库移除…"); err != nil {
+		t.Fatal(err)
+	}
 	click("确认移除")
 	if !tt.HasText("第一部作品，从这里开始") || len(l.Games) != 0 {
 		t.Fatal(tt.Texts())
@@ -286,9 +292,14 @@ func TestUnlinkUI(t *testing.T) {
 	g.Favorite = true
 	a := newApp(l, Runtime{Data: dir})
 	tt := ui.NewTester(a.view, 920, 625)
-	for _, s := range []string{"详情 · " + g.Title, "解除关联", "取消", "解除关联", "确认解除"} {
+	for _, s := range []string{"详情 · " + g.Title, "更多操作", "取消", "更多操作", "确认解除"} {
 		if e := tt.Click(s); e != nil {
 			t.Fatal(e)
+		}
+		if s == "更多操作" {
+			if err := tt.ChooseMenuItem("解除关联…"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	read, e := loadLibrary(dir)

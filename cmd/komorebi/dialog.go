@@ -117,8 +117,7 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 	ui.Row(c).Padding(7, 26, 22).AlignItems(ui.Start).Gap(25).Children(func() {
 		ui.Column(c).Width(192).Gap(13).Children(func() {
 			a.poster(c, g, 192, 288, 13)
-			b := action(c, "photo", a.featureLabel(g), false).FillWidth()
-			b.OnClick(func() { a.feature(g) })
+			action(c, "edit", "编辑资料", false).FillWidth().OnClick(func() { a.openSheet("edit", g) })
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
 			ui.Column(c).Gap(3).Children(func() {
@@ -227,35 +226,34 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 				a.play(c, g, 39)
 				if a.scanning() {
 					action(c, "close", "取消识别", false).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
-				} else if g.Folder != "" {
-					action(c, "link", "重新关联", false).Height(38).Disabled(a.active != nil || a.busy != "").OnClick(func() { a.askFolder(g.ID) })
 				}
 				if g.Folder != "" || directory(filepath.Join(a.rt.Data, "Backups", g.ID)) {
 					action(c, "", "存档", false).Height(38).Menu(func(m *ui.Menu) { a.saveMenu(m, g) })
 				}
+				ui.Spacer(c)
+				ico(c, "more", "更多操作", 19, palette(c).body).Size(38, 38).Menu(func(m *ui.Menu) { a.manageMenu(m, g) })
 			})
 		})
 	})
-	ui.Row(c).Padding(13, 25, 16).Background(palette(c).ice).Children(func() {
-		action(c, "edit", "编辑资料", false).OnClick(func() { a.openSheet("edit", g) })
-		ui.Spacer(c)
-		if g.Folder != "" {
-			d := base(c, "解除关联").Padding(8).Radius(8).Disabled(a.active != nil || a.busy != "").Tooltip("保留游戏库资料与记录")
-			if d.Hovered() {
-				d.Background(palette(c).sky)
-			}
-			d.OnClick(func() { a.openSheet("detach", g) }).Children(func() { txt(c, "解除关联", 12.8, 500, palette(c).body) })
-			ui.Box(c).Size(1, 13).Background(palette(c).light).Margin(0, 6)
+}
+
+func (a *App) manageMenu(m *ui.Menu, g *Game) {
+	if m.Item(a.featureLabel(g)).Chosen() {
+		a.feature(g)
+	}
+	locked := a.active != nil || a.busy != ""
+	if g.Folder != "" {
+		if m.Item("重新关联…").Disabled(locked).Chosen() {
+			a.askFolder(g.ID)
 		}
-		b := base(c, "从游戏库移除").Padding(8).Radius(8).Gap(7).Disabled(a.active != nil)
-		if b.Hovered() {
-			b.Background(palette(c).blush)
+		if m.Item("解除关联…").Disabled(locked).Chosen() {
+			a.openSheet("detach", g)
 		}
-		b.OnClick(func() { a.openSheet("remove", g) }).Children(func() {
-			icon(c, "trash", 15, palette(c).coral)
-			txt(c, "从游戏库移除", 12.8, 500, palette(c).coral)
-		})
-	})
+	}
+	m.Separator()
+	if m.Item("从游戏库移除…").Disabled(locked).Danger().Chosen() {
+		a.openSheet("remove", g)
+	}
 }
 
 func shortPath(s string) string {
