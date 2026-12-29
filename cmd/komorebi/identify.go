@@ -7,21 +7,44 @@ import (
 )
 
 func (r Runtime) probe(games []*Game) {
-	var probe *artemis.Prober
+	r.probeBatch(context.Background(), games, nil)
+}
+
+func (r Runtime) probeBatch(ctx context.Context, games []*Game, progress func(done, total int)) {
+	var archives []*Game
 	for _, g := range games {
-		if g.Archive == "" {
-			continue
+		if g.Archive != "" {
+			archives = append(archives, g)
 		}
-		if probe == nil {
-			var err error
-			probe, err = artemis.New(r.Player, r.Core)
-			if err != nil {
-				return
-			}
+	}
+	if len(archives) == 0 || ctx.Err() != nil {
+		return
+	}
+	probe, err := artemis.New(r.Player, r.Core)
+	if err != nil {
+		return
+	}
+	probeArchives(ctx, archives, probe.Check, progress)
+}
+
+func probeArchives(ctx context.Context, archives []*Game, check func(context.Context, string) string, progress func(done, total int)) {
+	if progress != nil && ctx.Err() == nil {
+		progress(0, len(archives))
+	}
+	for i, g := range archives {
+		if ctx.Err() != nil {
+			return
 		}
-		g.Probe = probe.Check(context.Background(), g.Folder)
-		if g.Probe == artemis.Rejected && g.Executable != "" && g.Mode == native {
+		status := check(ctx, g.Folder)
+		if ctx.Err() != nil {
+			return
+		}
+		g.Probe = status
+		if status == artemis.Rejected && g.Executable != "" && g.Mode == native {
 			g.Mode = wine
+		}
+		if progress != nil {
+			progress(i+1, len(archives))
 		}
 	}
 }

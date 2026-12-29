@@ -27,6 +27,7 @@ type App struct {
 	sheetOpen             bool
 	draft                 Game
 	busy                  string
+	scanJob               *scanJob
 	message               string
 	ready                 map[string]bool
 	coreErr               string
@@ -233,11 +234,23 @@ func (a *App) scan(paths []string, target string) {
 		a.message = "请先结束当前操作或游戏"
 		return
 	}
-	a.busy = "正在识别…"
+	job := a.beginScan()
+	rt, win := a.rt, a.win
 	go func() {
-		result := discover(paths)
-		a.rt.probe(result.Items)
-		a.win.Update(func() { a.busy = ""; a.integrate(result, target) })
+		var result Scan
+		if job.ctx.Err() == nil {
+			result = discover(paths)
+		}
+		var last time.Time
+		rt.probeBatch(job.ctx, result.Items, func(done, total int) {
+			// Each Window.Update redraws the shelf. Coalesce short probes.
+			if done < total && time.Since(last) < 100*time.Millisecond {
+				return
+			}
+			last = time.Now()
+			win.Update(func() { a.scanProgress(job, done, total) })
+		})
+		win.Update(func() { a.finishScan(job, result, target) })
 	}()
 }
 
