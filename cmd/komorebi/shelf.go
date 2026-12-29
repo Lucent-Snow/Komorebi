@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -398,6 +397,8 @@ func (a *App) card(c *ui.Context, s metrics, g *Game) {
 	card := ui.Box(c.Key(g.ID)).Size(w, h+52).Shrink(0).ContextMenu(a.gameMenu(g))
 	card.Children(func() {
 		b := base(c.Key("detail"), "详情 · "+g.Title).Column().Fill().AlignItems(ui.Stretch).Justify(ui.Start).Radius(12)
+		f := &a.viewport.focus
+		f.control(b, g, "detail")
 		hover := card.Hovered() || b.FocusVisible() || card.FocusWithin() && !b.Focused()
 		t := card.AnimateWith("lift", blend(hover), fast.Duration, fast.Ease)
 		b.Description(act.route).Tooltip(g.Title).OnClick(func() { a.openSheet("detail", g) }).Children(func() {
@@ -412,9 +413,9 @@ func (a *App) card(c *ui.Context, s metrics, g *Game) {
 				txt(c, act.caption(g, hover), 12.5, 460, p.body)
 			})
 		})
-		a.quickAction(c, g, act).Absolute().Bottom(6).Right(0)
-		if hover || g.Favorite {
-			a.heart(c.Key("favorite"), g, 30, true).Absolute().Right(9).Top(9)
+		f.control(a.quickAction(c, g, act), g, "quick").Absolute().Bottom(6).Right(0)
+		if hover || g.Favorite || f.restoring(g, "favorite") {
+			f.control(a.heart(c.Key("favorite"), g, 30, true), g, "favorite").Absolute().Right(9).Top(9)
 		}
 	})
 }
@@ -428,6 +429,8 @@ func (a *App) listItem(c *ui.Context, s metrics, g *Game) {
 	}
 	row.Children(func() {
 		b := base(c.Key("detail"), g.Title).Justify(ui.Start).PaddingX(12).Radius(10).Gap(16).Height(88).Grow(1).Shrink(1).MinWidth(0)
+		f := &a.viewport.focus
+		f.control(b, g, "detail")
 		b.Description("作品详情 · " + act.route).Tooltip(g.Title).OnClick(func() { a.openSheet("detail", g) }).Children(func() {
 			a.poster(c, g, 46, 69, 6)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
@@ -448,39 +451,18 @@ func (a *App) listItem(c *ui.Context, s metrics, g *Game) {
 			}
 			txt(c, label, 12.8, 530, col).Width(116).Shrink(0)
 		})
-		a.heart(c.Key("favorite"), g, 33, true)
-		a.quickAction(c, g, act)
+		f.control(a.heart(c.Key("favorite"), g, 33, true), g, "favorite")
+		f.control(a.quickAction(c, g, act), g, "quick")
 	})
 }
 
-func (a *App) history(c *ui.Context, rows []*Game, s metrics) {
-	// Only the matching plays determine date boundaries. A virtual row may
-	// be built on its own or before the row immediately above it.
-	if a.viewport.games == nil {
-		a.viewport.games = make(map[string]*Game, len(rows))
-	}
-	games := a.viewport.games
-	clear(games)
-	for _, g := range rows {
-		games[g.ID] = g
-	}
-	history := a.lib.History
-	matches := a.viewport.matches[:0]
-	for i, p := range history {
-		if games[p.GameID] != nil {
-			matches = append(matches, i)
-		}
-	}
-	a.viewport.matches = matches
+func (a *App) history(c *ui.Context, s metrics) {
+	matches := a.results.plays
 	key := func(i int) any {
 		if len(matches) == 0 {
 			return -1
 		}
-		j := matches[i]
-		p := history[j]
-		// Two launches of the same game may share a timestamp. The position
-		// from the end also stays the same when a new play is prepended.
-		return fmt.Sprintf("play-%d-%d-%s", len(history)-j, p.Start, p.GameID)
+		return matches[i]
 	}
 	a.virtualList(c, s, 0, max(1, len(matches))).ItemKey(key).Rows(func(row ui.ListRow) {
 		if len(matches) == 0 {
@@ -488,12 +470,12 @@ func (a *App) history(c *ui.Context, rows []*Game, s metrics) {
 			return
 		}
 		i := row.Index
-		p := history[matches[i]]
-		g := games[p.GameID]
+		p := matches[i]
+		g := p.game
 		day, clock := dayAndTime(p.Start)
 		previous := ""
 		if i > 0 {
-			previous, _ = dayAndTime(history[matches[i-1]].Start)
+			previous, _ = dayAndTime(matches[i-1].Start)
 		}
 		if day != previous {
 			txt(c, day, 16, 650, palette(c).ink).Margin(6, 0, 12)

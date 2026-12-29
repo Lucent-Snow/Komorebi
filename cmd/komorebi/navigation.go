@@ -161,7 +161,6 @@ func (a *App) changeView(mode shelfView) {
 	if !a.lib.List {
 		a.lib.Compact = mode == compactGrid
 	}
-	a.scroller.Y = 0
 	a.persist()
 }
 

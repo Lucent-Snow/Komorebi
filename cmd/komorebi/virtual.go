@@ -1,6 +1,10 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+)
 
 type viewportFilter struct {
 	page, query   string
@@ -15,16 +19,55 @@ type shelfResults struct {
 	key    viewportFilter
 	rows   []*Game
 	counts navCounts
+	plays  []shelfPlay
+}
+
+type shelfPlay struct {
+	Play
+	game       *Game
+	occurrence int
+}
+
+// Keep just the matching plays and their games. The temporary ID lookup
+// goes away after a query, as do the filtered games with no surviving play.
+func (r *shelfResults) indexHistory() {
+	games := make(map[string]*Game)
+	for _, p := range r.lib.History {
+		games[p.GameID] = nil
+	}
+	rows := make([]*Game, 0, min(len(games), len(r.rows)))
+	for _, g := range r.rows {
+		if _, ok := games[g.ID]; ok {
+			games[g.ID] = g
+			rows = append(rows, g)
+		}
+	}
+	r.rows = rows
+	// A repeated play must still have a unique row key. Inserting a new
+	// session, including at the history limit, leaves other keys intact.
+	seen := make(map[Play]int)
+	for _, p := range r.lib.History {
+		if g := games[p.GameID]; g != nil {
+			r.plays = append(r.plays, shelfPlay{p, g, seen[p]})
+			seen[p]++
+		}
+	}
 }
 
 func (a *App) shelfRows() []*Game {
 	key := viewportFilter{a.page, a.query, a.lib.Sort, a.lib.InstalledOnly}
-	if a.results.lib != a.lib {
+	if a.results.lib != a.lib || a.results.counts[navRecent] != len(a.lib.History) ||
+		a.results.counts[navLibrary] != len(a.lib.Games) {
 		a.results = shelfResults{lib: a.lib, counts: a.sidebarCounts()}
 	}
 	if a.results.key != key || a.results.rows == nil {
+		a.viewport.rebuilt = true
 		a.results.key = key
+		a.results.plays = nil
 		a.results.rows = a.lib.filtered(key.page, key.query, a.ready)
+		if key.page == "recent" {
+			a.results.indexHistory()
+		}
 		if a.results.rows == nil {
 			a.results.rows = []*Game{}
 		}
@@ -32,70 +75,105 @@ func (a *App) shelfRows() []*Game {
 	return a.results.rows
 }
 
-// Each layout keeps its own measured row heights. A grid row has several
-// games, a list row one, and history rows are plays rather than games.
 type shelfViewport struct {
-	grid, list, history ui.ListState
-	filter              viewportFilter
-	cols                int
-
-	// Reuse the history index buffers, rebuilding their contents whenever
-	// the view runs so removals and filtering never leave stale matches.
-	games   map[string]*Game
-	matches []int
+	list         ui.ListState
+	filter       viewportFilter
+	cols, keyCol int
+	rebuilt      bool
+	focus        shelfFocus
 }
 
-func (v *shelfViewport) layout(cols int) *ui.ListState {
-	switch cols {
-	case 0:
-		return &v.history
-	case 1:
-		return &v.list
-	default:
-		return &v.grid
+// Bind only the control using the keyboard. A handle per card would be
+// retained by the window long after a virtual row went out of view.
+type shelfFocus struct {
+	handle     ui.Handle
+	game, part string
+	restore    bool
+}
+
+func (f *shelfFocus) restoring(g *Game, part string) bool {
+	return f.restore && f.game == g.ID && f.part == part
+}
+
+func (f *shelfFocus) control(b ui.Element, g *Game, part string) ui.Element {
+	if f.restoring(g, part) && !b.IsDisabled() {
+		f.restore = false
+		b.Focus()
 	}
+	if b.FocusVisible() {
+		b.Bind(&f.handle)
+		f.game, f.part = g.ID, part
+	}
+	return b
 }
 
 func (a *App) virtualList(c *ui.Context, s metrics, cols, count int) ui.Element {
 	v := &a.viewport
-	state := v.layout(cols)
-	filter := viewportFilter{a.page, a.query, a.lib.Sort, a.lib.InstalledOnly}
+	first, last := 0, -1
+	if v.cols != cols || v.rebuilt {
+		first, last = v.list.Visible()
+	}
+	v.focus.restore = false
 	switch {
-	case v.filter != filter:
-		// Changing the result set resets both the pixel and the row anchor.
+	case v.filter != a.results.key:
+		if v.cols != cols {
+			v.list = ui.ListState{Handle: v.list.Handle}
+		}
 		a.scroller.Y = 0
-		state.ScrollTo(0, ui.Start)
+		v.keyCol = 0
+		v.list.ScrollTo(0, ui.Start)
 	case v.cols != cols:
-		// Preserve the first visible game when a resize regroups the grid.
-		// Row zero holds the scrolling hero and toolbar in both layouts.
-		first, _ := v.layout(v.cols).Visible()
-		if first > 0 && v.cols > 0 && cols > 0 && a.scroller.Y > 0 {
-			state.ScrollTo(1+(first-1)*v.cols/cols, ui.Start)
-		} else if v.layout(v.cols) != state {
-			state.ScrollTo(0, ui.Start)
+		// Preserve the inset of a partially scrolled banner. When a game
+		// anchors the list, discard old height estimates and remap the row.
+		if first != 0 || a.scroller.Y == 0 {
+			v.list = ui.ListState{Handle: v.list.Handle}
+		}
+		v.keyCol = 0
+		if v.cols > 0 && cols > 0 {
+			target := (first - 1) * v.cols
+			if !a.sheetOpen && v.focus.handle.Focused(c) {
+				i := slices.IndexFunc(a.results.rows, func(g *Game) bool { return g.ID == v.focus.game })
+				if i >= max(0, target) && i < last*v.cols {
+					v.focus.restore = true
+					target = i
+				}
+			}
+			if target >= 0 {
+				v.list.ScrollTo(1+target/cols, ui.Start)
+			}
+		}
+	case v.rebuilt && first > 0 && cols > 1 && a.scroller.Y > 0:
+		// A game may land in a different column after inserts and removals.
+		// Key the regrouped rows by that column so MyGo keeps the same inset.
+		id := v.list.Key(first)
+		i := slices.IndexFunc(a.results.rows, func(g *Game) bool { return g.ID == id })
+		if i >= 0 {
+			v.keyCol = i % cols
 		}
 	}
-	v.filter, v.cols = filter, cols
-	return ui.List(c.Key("scroll"), state, count).TrackScroll(&a.scroller).Grow(1).Padding(0, s.pad, 46)
+	v.filter, v.cols, v.rebuilt = a.results.key, cols, false
+	return ui.List(c.Key("scroll"), &v.list, count).TrackScroll(&a.scroller).Grow(1).Padding(0, s.pad, 46)
 }
 
 func (a *App) shelf(c *ui.Context, rows []*Game, s metrics) {
 	if a.page == "recent" && len(a.lib.Games) > 0 {
-		a.history(c, rows, s)
+		a.history(c, s)
 		return
 	}
 	cols := s.cols
 	if a.lib.List {
 		cols = 1
 	}
+	count := 1 + (len(rows)+cols-1)/cols
+	list := a.virtualList(c, s, cols, count)
+	keyCol := a.viewport.keyCol
 	key := func(i int) any {
 		if i == 0 {
 			return -1
 		}
-		return rows[(i-1)*cols].ID
+		return rows[min((i-1)*cols+keyCol, len(rows)-1)].ID
 	}
-	count := 1 + (len(rows)+cols-1)/cols
-	a.virtualList(c, s, cols, count).ItemKey(key).Rows(func(row ui.ListRow) {
+	list.ItemKey(key).Rows(func(row ui.ListRow) {
 		if row.Index == 0 {
 			if len(a.lib.Games) == 0 {
 				a.welcome(c, s)
