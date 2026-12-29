@@ -16,6 +16,21 @@
 @implementation TestWindow
 @end
 
+@interface TestDrawable : NSObject
+@property CFTimeInterval presentedTime;
+@property(copy) MTLDrawablePresentedHandler callback;
+@end
+@implementation TestDrawable
+- (void)addPresentedHandler:(MTLDrawablePresentedHandler)callback { self.callback=callback; }
+@end
+
+// Reserve a previously populated slot without relying on GPU scheduling.
+@interface BusyFence : NSObject
+@end
+@implementation BusyFence
+- (MTLCommandBufferStatus)status { return MTLCommandBufferStatusScheduled; }
+@end
+
 @interface TestCanvas : Canvas
 @property(strong) TestWindow *stub;
 @property(strong) id<MTLTexture> output;
@@ -42,6 +57,19 @@
         assert(self.output);
     }
     [self renderTo:self.output drawable:nil];
+}
+- (void)reserveCurrentSlot {
+    [_fence[_slot] waitUntilCompleted];
+    _fence[_slot]=(id)[BusyFence new];
+}
+- (void)checkRotation:(ShinkiEmuFrameSurface)frame {
+    assert([(id)_fence[1-_slot] isKindOfClass:BusyFence.class]);
+    _fence[1-_slot]=nil;
+    [_fence[_slot] waitUntilCompleted];
+    NSUInteger h=frame.info.raster.height, pitch=_storage[_slot].length/h;
+    const unsigned char *dst=_storage[_slot].contents;
+    for(NSUInteger y=0;y<h;y++)
+        assert(memcmp(dst+y*pitch,frame.cpu.pixels.data+y*frame.info.stride,frame.info.raster.width*4)==0);
 }
 - (void)checkColor {
     [_fence[_slot] waitUntilCompleted];
@@ -92,14 +120,51 @@ static unsigned countWaits(Reader *reader) {
     double end=CACurrentMediaTime()+0.5;
     unsigned count=0;
     while(CACurrentMediaTime()<end){
-        [reader waitForFrame:YES];
+        [reader waitForFrame:YES since:CACurrentMediaTime()];
         count++;
     }
     return count;
 }
 
+static void checkExitCodes(void) {
+    Reader *early=[Reader new];
+    TestDrawable *drawable=[TestDrawable new];
+    [early observeDrawable:(id)drawable];
+    drawable.callback((id)drawable); // Skipped by the compositor.
+    assert(!early.firstFrame&&[early exitStatusForFailure:NO]==4);
+    assert([early exitStatusForFailure:YES]==4);
+    assert(![early windowShouldClose:(id)[TestWindow new]]&&[early exitStatusForFailure:NO]==5);
+    drawable.presentedTime=1;
+    drawable.callback((id)drawable); // Late completion after cancellation.
+    assert(!early.firstFrame&&[early exitStatusForFailure:YES]==5);
+
+    Reader *quit=[Reader new];
+    assert([quit applicationShouldTerminate:(id)[NSObject new]]==NSTerminateLater);
+    assert([quit exitStatusForFailure:NO]==5);
+    Reader *metal=[Reader new];
+    metal.status=3;
+    assert([metal exitStatusForFailure:NO]==4);
+
+    Reader *active=[Reader new];
+    [active observeDrawable:(id)drawable];
+    drawable.callback((id)drawable);
+    assert(active.firstFrame&&[active exitStatusForFailure:NO]==0);
+    assert([active exitStatusForFailure:YES]==1);
+    assert(![active windowShouldClose:(id)[TestWindow new]]&&[active exitStatusForFailure:NO]==0);
+    active.status=3;
+    assert([active exitStatusForFailure:NO]==3);
+}
+
 int main(void){
     @autoreleasepool {
+        checkExitCodes();
+        unsigned char previous[129*4]={0}, current[129*4]={0};
+        assert(matchingRows(previous,4,current,4,4,129)==129);
+        for(NSUInteger y=0;y<129;y++){
+            current[4*y+3]=1;
+            assert(matchingRows(previous,4,current,4,4,129)==y);
+            current[4*y+3]=0;
+        }
         const ShinkiEmuCoreApi api={.state=state,.input=input};
         const ShinkiEmuCpuFrameV1 frames={.frame=frame};
         const uint32_t width=1281,height=720,stride=width*4;
@@ -128,6 +193,7 @@ int main(void){
         for(int i=0;i<120;i++)display(reader,&core);
         assert(view.draws==1&&view.bytes==stride*height);
         [view checkColor];
+        assert(!reader.firstFrame&&[reader exitStatusForFailure:NO]==4); // Offscreen only.
         printf("Static %ux%u: generations=%u draws=%llu bytes=%llu\n",width,height,core.acquired,view.draws,view.bytes);
 
         // A different stride and noisy padding must not hide a changed last pixel.
@@ -143,6 +209,9 @@ int main(void){
         pixels[core.frame.cpu.pixels.len-16]=1;
         display(reader,&core);
         assert(view.draws==2);
+        uint64_t lastRow=view.bytes-stride*height;
+        assert(lastRow>=stride&&lastRow<=stride+12);
+        printf("Changed last pixel: copied=%llu bytes\n",lastRow);
         uint64_t uploaded=view.bytes;
         core.frame.info.logical=(ShinkiEmuExtent){4,3};
         display(reader,&core);
@@ -187,6 +256,16 @@ int main(void){
         assert(view.draws==126);
         [view checkColor];
         printf("Changed first pixel: generations=120 draws=%llu\n",view.draws-6);
+        // Change the first row in slot B, then only the last row in slot A.
+        // Reusing the prefix from slot A would lose that first-row change.
+        [view reserveCurrentSlot];
+        pixels[0]^=255;
+        display(reader,&core);
+        [view checkRotation:core.frame];
+        [view reserveCurrentSlot];
+        pixels[core.frame.cpu.pixels.len-16]^=255;
+        display(reader,&core);
+        [view checkRotation:core.frame];
         core.frame.reserved=1;
         assert([reader pollFrame:&f started:YES]==-1);
         assert(!f.cpu.release&&core.released==core.acquired);
