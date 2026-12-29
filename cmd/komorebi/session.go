@@ -13,7 +13,15 @@ import (
 const (
 	playerNoFrame   = 4
 	playerCancelled = 5
+	fixedTrial      = "实测书架仅使用本次副本，更换游戏请新建副本"
 )
+
+func (r Runtime) validateTrial(g Game) error {
+	if g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
+		return errors.New(fixedTrial)
+	}
+	return playtest.ValidateCopy(r.Data, g.ID, g.Folder)
+}
 
 type gameResult struct {
 	start                                    time.Time

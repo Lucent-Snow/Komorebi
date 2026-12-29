@@ -213,6 +213,14 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 			ico(c, "close", "取消识别", 16, p.muted).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
 			return
 		}
+		if a.testProfile {
+			label := "实测副本"
+			if a.busy != "" {
+				label = a.busy
+			}
+			txt(c, label, 13, 520, p.body).Role(ui.RoleStatus)
+			return
+		}
 		label := "添加游戏"
 		if a.busy != "" {
 			label = a.busy

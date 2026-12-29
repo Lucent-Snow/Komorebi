@@ -70,7 +70,7 @@ func (a *App) empty(c *ui.Context, s metrics) {
 			action(c, "", "清空搜索", false).Margin(10, 0, 0).OnClick(func() { a.query = "" })
 		} else if a.page == "library" && a.lib.InstalledOnly {
 			action(c, "", "查看全部作品", false).Margin(10, 0, 0).OnClick(func() { a.lib.InstalledOnly = false; a.persist() })
-		} else if name == "folder" {
+		} else if name == "folder" && !a.testProfile {
 			action(c, "add", "添加游戏", true).Margin(10, 0, 0).OnClick(func() { a.askFolder("") })
 		} else {
 			action(c, "", "浏览游戏库", false).Margin(10, 0, 0).OnClick(func() { a.navigate("library") })
@@ -253,6 +253,9 @@ func (a *App) manageMenu(m *ui.Menu, g *Game) {
 	if m.Item(a.featureLabel(g)).Chosen() {
 		a.feature(g)
 	}
+	if a.testProfile {
+		return
+	}
 	locked := a.active != nil || a.busy != ""
 	if g.Folder != "" {
 		if m.Item("重新关联…").Disabled(locked).Chosen() {
@@ -280,6 +283,10 @@ func shortPath(s string) string {
 }
 
 func (a *App) saveMenu(m *ui.Menu, g *Game) {
+	if a.testProfile && a.rt.validateTrial(*g) != nil {
+		m.Item("副本已更改，请重新建立副本").Disabled(true)
+		return
+	}
 	dirs := g.saveDirs(g.Mode)
 	backups := filepath.Join(a.rt.Data, "Backups", g.ID)
 	options := func(m *ui.Menu, dir string) {
@@ -362,7 +369,7 @@ func (a *App) detachDialog(c *ui.Context, g *Game) {
 		ui.Text(c, fmt.Sprintf("《%s》会留在书架，保留收藏、笔记和游玩记录。游戏和存档仍在原目录，移走文件前请自行备份存档。", g.Title)).FontSize(14).LineHeight(1.55).TextColor(palette(c).body)
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			action(c, "", "取消", false).OnClick(func() { a.openSheet("detail", g) })
-			action(c, "link", "确认解除", true).Disabled(a.active != nil || a.busy != "").OnClick(func() {
+			action(c, "link", "确认解除", true).Disabled(a.testProfile || a.active != nil || a.busy != "").OnClick(func() {
 				next := *g
 				next.detach()
 				if !a.saveGame(g, next) {

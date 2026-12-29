@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lucent-Snow/Komorebi/internal/playtest"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -111,6 +112,9 @@ func (a *App) saveGame(g *Game, next Game) bool {
 }
 
 func (a *App) removeGame(id string) bool {
+	if a.testProfile {
+		return false
+	}
 	old := *a.lib
 	// Library.remove compacts both slices in place.
 	a.lib.Games = slices.Clone(old.Games)
@@ -214,6 +218,10 @@ func (a *App) apply() {
 }
 
 func (a *App) askFolder(target string) {
+	if a.testProfile {
+		a.message = fixedTrial
+		return
+	}
 	if a.busy != "" || a.active != nil {
 		return
 	}
@@ -300,6 +308,10 @@ func (a *App) chooseFile(kind string) {
 }
 
 func (a *App) scan(paths []string, target string) {
+	if a.testProfile {
+		a.message = fixedTrial
+		return
+	}
 	if a.busy != "" || a.active != nil {
 		a.message = "请先结束当前操作或游戏"
 		return
@@ -398,6 +410,12 @@ func (a *App) backup(g *Game, dir string) {
 	if a.busy != "" || a.active != nil {
 		a.message = "请先退出游戏再备份"
 		return
+	}
+	if a.testProfile {
+		if err := a.rt.validateTrial(*g); err != nil {
+			a.message = err.Error()
+			return
+		}
 	}
 	a.busy = "正在备份…"
 	game := *g
@@ -537,6 +555,9 @@ func main() {
 		return
 	}
 	importing := *index != "" || *local != ""
+	if *trial && importing || !*trial && playtest.PreparedProfile(dir) {
+		log.Fatal("实测副本不支持重新导入，请使用 compat play 打开")
+	}
 	if !importing {
 		name := "木漏日"
 		if dir != canonical(defaultPath()) {
@@ -567,6 +588,13 @@ func main() {
 		}
 		fmt.Printf("作品 %d\n", len(l.Games))
 		return
+	}
+	if err == nil && *trial {
+		if len(l.Games) != 1 {
+			err = errors.New(fixedTrial)
+		} else {
+			err = rt.validateTrial(*l.Games[0])
+		}
 	}
 	if err != nil {
 		mygo.App.WhenReady(func() {

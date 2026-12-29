@@ -284,6 +284,38 @@ func checkProfile(profile, gameID string) (string, error) {
 	return dir, nil
 }
 
+// PreparedProfile distinguishes a completed case from the initial import,
+// which must run before Prepare can write case.json.
+func PreparedProfile(profile string) bool {
+	dir := filepath.Dir(profile)
+	plays := filepath.Dir(dir)
+	if filepath.Base(profile) != "profile" || !caseID.MatchString(filepath.Base(dir)) ||
+		filepath.Base(plays) != "plays" || filepath.Base(filepath.Dir(plays)) != ".local" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, "case.json"))
+	return !os.IsNotExist(err)
+}
+
+// ValidateCopy also guards the save menu. Its input is the live association,
+// not the path read at startup, and it never opens the supplied game folder.
+func ValidateCopy(profile, gameID, folder string) error {
+	dir, err := checkProfile(profile, gameID)
+	if err != nil {
+		return err
+	}
+	container := filepath.Join(dir, "game")
+	entries, err := os.ReadDir(container)
+	entries = slices.DeleteFunc(entries, func(d fs.DirEntry) bool {
+		return d.Name() == ".DS_Store" && d.Type().IsRegular()
+	})
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() ||
+		filepath.Join(container, entries[0].Name()) != folder || checkEntry(entries[0]) != nil {
+		return errors.New("测试目录已更改，请重新建立副本")
+	}
+	return nil
+}
+
 // On relaunch, a replaced save directory or slot could point at an original.
 // Check the known save locations without walking the entire game again.
 func checkSaves(folder string) error {
@@ -316,19 +348,10 @@ var sessionMu sync.Mutex
 // Start is called only by an explicitly opened test profile. Store each
 // route separately so a Wine comparison cannot overwrite the native record.
 func Start(profile, gameID, folder, mode string, double, extra bool) (Session, error) {
-	dir, err := checkProfile(profile, gameID)
-	if err != nil {
+	if err := ValidateCopy(profile, gameID, folder); err != nil {
 		return Session{}, err
 	}
-	container := filepath.Join(dir, "game")
-	entries, err := os.ReadDir(container)
-	entries = slices.DeleteFunc(entries, func(d fs.DirEntry) bool {
-		return d.Name() == ".DS_Store" && d.Type().IsRegular()
-	})
-	if err != nil || len(entries) != 1 || !entries[0].IsDir() ||
-		filepath.Join(container, entries[0].Name()) != folder || checkEntry(entries[0]) != nil {
-		return Session{}, errors.New("测试目录已更改，请重新建立副本")
-	}
+	dir := filepath.Dir(profile)
 	s := Session{GameID: gameID, CaseID: filepath.Base(dir), RunID: rand.Text(), State: "running"}
 	switch mode {
 	case "core":

@@ -22,6 +22,8 @@ func (a *App) shelfAction(g *Game) shelfAction {
 		} else if a.active.stopWaiting != nil {
 			act.label = "等待退出"
 		}
+	case !a.ready[g.ID] && a.testProfile:
+		act.label, act.icon, act.route, act.disabled = "副本不可用", "link", "请检查测试目录", true
 	case !a.ready[g.ID]:
 		act.label, act.icon, act.route = "关联目录", "link", "待关联"
 	case g.Mode == wine && a.lib.WinePath == "":
