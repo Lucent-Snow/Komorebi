@@ -43,7 +43,7 @@ func (a *App) startFromShelf(g *Game) {
 	a.launch(g, false)
 }
 
-func (a *App) play(c *ui.Context, g *Game, h float32) {
+func (a *App) play(c *ui.Context, g *Game, h float32, menu bool) {
 	act := a.shelfAction(g)
 	choices := g.choices()
 	primary := ui.Row(c).Height(h).Radius(12).Clip()
@@ -67,7 +67,7 @@ func (a *App) play(c *ui.Context, g *Game, h float32) {
 			iconFeedback(b, icon(c, act.icon, 17.5, fg))
 			txt(c, act.label, 15, 610, fg)
 		})
-		if len(choices) > 1 && a.ready[g.ID] {
+		if menu && len(choices) > 1 && a.ready[g.ID] {
 			ui.Box(c).Size(1, 18).Background(fg.Alpha(.4))
 			more := base(c, "选择启动方式").Size(37, h).Tooltip("选择启动方式").Disabled(act.running || a.busy != "")
 			more.FocusRingOffset(-3).FocusRingColor(fg)
@@ -212,7 +212,7 @@ func (a *App) hero(c *ui.Context, s metrics, g *Game) {
 			}
 			height := min(43, s.hero*.17)
 			ui.Row(c).Margin(s.hero*.085, 0, 0).Gap(11).Children(func() {
-				a.play(c, g, height)
+				a.play(c, g, height, true)
 				a.heart(c, g, height, false)
 				b := base(c, "游戏详情").Tooltip("游戏详情").Size(height, height).Radius(11).Background(p.face).Border(1, p.edge).Shadow(0, 2, 6, 0, ui.RGBA(34, 74, 130, .055))
 				if b.Hovered() || b.FocusVisible() {
@@ -307,12 +307,9 @@ func (a *App) quickAction(c *ui.Context, g *Game, act shelfAction) ui.Element {
 	})
 }
 
-func (act shelfAction) caption(g *Game, hover bool) string {
+func (act shelfAction) caption(g *Game) string {
 	if act.running {
 		return act.label
-	}
-	if hover {
-		return act.route
 	}
 	label := g.Brand
 	if label == "" && g.Folder != "" {
@@ -332,12 +329,14 @@ func (act shelfAction) caption(g *Game, hover bool) string {
 	return label
 }
 
+const captionHeight = 52
+
 func (a *App) card(c *ui.Context, s metrics, g *Game) {
 	w := s.card
 	h := w * 1.5
 	p := palette(c)
 	act := a.shelfAction(g)
-	card := ui.Box(c.Key(g.ID)).Size(w, h+52).Shrink(0).ContextMenu(a.gameMenu(g))
+	card := ui.Box(c.Key(g.ID)).Size(w, h+captionHeight).Shrink(0).ContextMenu(a.gameMenu(g))
 	card.Children(func() {
 		b := base(c.Key("detail"), "详情 · "+g.Title).Column().Fill().AlignItems(ui.Stretch).Justify(ui.Start).Radius(12)
 		f := &a.viewport.focus
@@ -351,9 +350,9 @@ func (a *App) card(c *ui.Context, s metrics, g *Game) {
 			if hover {
 				fg = p.blue
 			}
-			ui.Column(c).Width(w-40).Height(52).Justify(ui.Center).Padding(6, 0, 0).Gap(3).Children(func() {
+			ui.Column(c).Width(w-40).Height(captionHeight).Justify(ui.Center).Padding(6, 0, 0).Gap(3).Children(func() {
 				txt(c, g.Title, 14.4, 610, fg).TruncateMiddle()
-				txt(c, act.caption(g, hover), 12.5, 460, p.body).ContentTransition(ui.ContentTransition{Animation: &fast})
+				txt(c, act.caption(g), 12.5, 460, p.body).ContentTransition(ui.ContentTransition{Animation: &fast})
 			})
 		})
 		f.control(a.quickAction(c, g, act), g, "quick").Absolute().Bottom(6).Right(0)

@@ -92,13 +92,17 @@ func TestWineRegionAndScanControls(t *testing.T) {
 }
 
 func TestFirstRowAtShortHeights(t *testing.T) {
-	for _, w := range []float32{920, 930, 1100, 1128, 1185, 1330, 1440, 1720} {
+	for _, size := range [][2]int{
+		{920, 625}, {930, 625}, {1100, 625}, {1128, 625}, {1185, 625}, {1330, 625},
+		{1440, 625}, {1720, 625}, {1330, 749}, {1330, 750}, {1330, 768},
+	} {
+		w, h := size[0], size[1]
 		a := navigationFixture(t)
-		tt := ui.NewTester(a.view, int(w), 625)
+		tt := ui.NewTester(a.view, w, h)
 		tt.Frame()
 		b, ok := tt.Find("关联目录 · " + a.lib.Games[0].Title)
-		if !ok || b.Y+b.H > 621 {
-			t.Errorf("%g×625: first row action outside shelf: %+v", w, b)
+		if !ok || b.Y+b.H > float32(h-10) {
+			t.Errorf("%d×%d: first row action outside shelf: %+v", w, h, b)
 		}
 	}
 }

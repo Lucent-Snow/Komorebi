@@ -27,38 +27,35 @@ func dimensions(width, height float32, compact bool) metrics {
 		s.gap = 23
 	}
 	s.main = w - s.nav - s.pad*2
-	minCols, target := 4, float32(181)
-	if compact {
-		minCols, target = 5, 145
-		s.gap -= 4
+	columns := func(target float32) int {
+		return int(math.Round(float64((s.main+s.gap)/(target+s.gap))))
 	}
-	s.cols = max(minCols, int(math.Round(float64((s.main+s.gap)/(target+s.gap)))))
-	if !compact && s.main >= 890 && s.main < 1070 {
+	s.cols = max(4, columns(181))
+	if s.main >= 890 && s.main < 1070 {
 		s.cols = 5
 	}
-	// A wide but short window can otherwise fit four very tall covers yet
-	// crop their launch buttons. Add a column before shrinking the hero.
-	if height < 750 {
-		maxCard := max(154, (height-368)/1.5)
-		if compact {
-			maxCard = min(142, maxCard)
-		}
-		s.cols = max(s.cols, int(math.Ceil(float64((s.main+s.gap)/(maxCard+s.gap)))))
+	// Reserve a full caption and the space below its quick action at all
+	// window sizes. Add a column only when the minimum hero would not fit.
+	const heroMin = 188
+	available := height - s.toolbarHeight() - s.headerHeight() - captionHeight - 14
+	maxCard := max(154, (available-heroMin)/1.5)
+	s.cols = max(s.cols, int(math.Ceil(float64((s.main+s.gap)/(maxCard+s.gap)))))
+	if compact {
+		s.gap -= 4
+		s.cols = max(s.cols+1, columns(145))
 	}
 	s.card = (s.main - float32(s.cols-1)*s.gap) / float32(s.cols)
 	s.hero = min(350, max(230, min(s.main*.307, height*.38)))
-	if height < 750 {
-		// Leave room for first-row captions and the quick actions.
-		s.hero = min(s.hero, max(188, height-s.card*1.5-188))
-	}
+	s.hero = min(s.hero, max(heroMin, available-s.card*1.5))
 	return s
 }
 
 func (s metrics) toolbarHeight() float32 {
-	if s.h < 750 {
-		return 65
-	}
-	return 79
+	return 65 + min(14, max(0, (s.h-670)/8))
+}
+
+func (s metrics) headerHeight() float32 {
+	return 54 + min(19, max(0, (s.h-670)/6))
 }
 
 func (a *App) view(c *ui.Context) {
@@ -211,8 +208,8 @@ func (a *App) top(c *ui.Context, s metrics, rows []*Game) {
 }
 
 func (a *App) shelfHeader(c *ui.Context, s metrics, n int) {
-	h := float32(73)
-	if a.page != "library" || a.query != "" || s.h < 750 {
+	h := s.headerHeight()
+	if a.page != "library" || a.query != "" {
 		h = 54
 	}
 	ui.Row(c).Height(h).Gap(10).Shrink(0).Children(func() {

@@ -223,7 +223,7 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 			}
 			ui.Spacer(c)
 			ui.Row(c).Gap(10).Children(func() {
-				a.play(c, g, 39)
+				a.play(c, g, 39, false)
 				if a.scanning() {
 					action(c, "close", "取消识别", false).Disabled(!a.canCancelScan()).OnClick(a.cancelScan)
 				}
