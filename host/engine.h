@@ -21,6 +21,7 @@ typedef ShinkiEmuStatus (*WindowRequest)(void *,const ShinkiEmuWindowRequest *,S
 ShinkiEmuBytes span(const char *);
 int prepare(Engine *, const char *library, const char *game);
 int startSession(Engine *, const char *game, WindowRequest, void *);
+// A null surface polls session state without acquiring or consuming a frame.
 int getFrame(Engine *, ShinkiEmuFrameSurface *);
 int sendInput(Engine *, ShinkiEmuInputEvent *);
 int finishSession(Engine *);

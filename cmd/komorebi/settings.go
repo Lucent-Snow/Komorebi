@@ -27,10 +27,13 @@ func (a *App) edit(c *ui.Context, s metrics) {
 	ui.Row(c).Padding(5, 25, 20).Gap(26).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Width(165).Gap(10).Children(func() {
 			a.poster(c, g, 165, 247, 11)
-			action(c, "photo", "更换封面", false).OnClick(func() { a.chooseFile("cover") })
-			action(c, "photo", "更换横幅", false).OnClick(func() { a.chooseFile("hero") })
+			action(c, "photo", "更换封面", false).Disabled(a.pickingImage != nil).OnClick(func() { a.chooseFile("cover") })
+			action(c, "photo", "更换横幅", false).Disabled(a.pickingImage != nil).OnClick(func() { a.chooseFile("hero") })
 			if g.Cover != "" || g.Banner != "" {
-				base(c, "恢复默认图片").OnClick(func() { g.Cover = ""; g.Banner = "" }).Children(func() { txt(c, "恢复默认图片", 12.5, 500, palette(c).blue) })
+				base(c, "恢复默认图片").OnClick(func() {
+					a.pickingImage = nil
+					g.Cover, g.Banner = "", ""
+				}).Children(func() { txt(c, "恢复默认图片", 12.5, 500, palette(c).blue) })
 			}
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
@@ -49,6 +52,23 @@ func (a *App) edit(c *ui.Context, s metrics) {
 						txt(c, filepath.Base(g.Executable), 12.5, 480, palette(c).muted).Tooltip(g.Executable).Shrink(1)
 					}
 				})
+				if g.Executable != "" {
+					ui.Row(c).Gap(7).Children(func() {
+						txt(c, "Wine 区域", 12.5, 540, palette(c).body).Tooltip("启动时使用的语言环境。实际显示的语言取决于游戏版本。")
+						for _, option := range wineLocales {
+							selected := g.localeName() == option.Label
+							b := base(c, "Wine 区域 · "+option.Label).PaddingX(11).Height(30).Radius(8).Role(ui.RoleRadio).Checked(selected)
+							fg := palette(c).body
+							if selected {
+								b.Background(palette(c).sky)
+								fg = palette(c).blue
+							} else if b.Hovered() {
+								b.Background(palette(c).ice)
+							}
+							b.OnClick(func() { g.WineLocale = option.Value }).Children(func() { txt(c, option.Label, 13, 530, fg) })
+						}
+					})
+				}
 			}
 			if g.Banner != "" {
 				txt(c, "横幅   "+filepath.Base(g.Banner), 12.4, 470, palette(c).muted).Tooltip(g.Banner)
@@ -56,9 +76,25 @@ func (a *App) edit(c *ui.Context, s metrics) {
 		})
 	})
 	ui.Row(c).Padding(14, 25).Background(palette(c).ice).Gap(10).Justify(ui.End).Children(func() {
-		action(c, "", "取消", false).OnClick(func() { a.sheet = "detail" })
-		action(c, "check", "保存更改", true).OnClick(a.apply)
+		if a.pickingImage != nil {
+			txt(c, "正在读取图片…", 12.5, 500, palette(c).muted)
+			ui.Spacer(c)
+		}
+		action(c, "", "取消", false).OnClick(func() {
+			a.pickingImage = nil
+			a.sheet = "detail"
+		})
+		action(c, "check", "保存更改", true).Disabled(a.pickingImage != nil).OnClick(a.apply)
 	})
+}
+
+func (g *Game) localeName() string {
+	for _, option := range wineLocales {
+		if g.Alternate == "" && option.Value == g.WineLocale {
+			return option.Label
+		}
+	}
+	return wineLocales[0].Label
 }
 
 func (a *App) preference(c *ui.Context, name string, value *bool) {
@@ -169,7 +205,7 @@ func (a *App) renderOptions(c *ui.Context, g *Game) {
 				if row[1] == "patch" && row[2] != "" {
 					ico(c, "close", "取消加载补丁", 15, palette(c).muted).OnClick(func() { d.ExtraArchive = "" })
 				}
-				action(c, "", "选择文件", false).OnClick(func() { a.chooseFile(row[1]) })
+				action(c, "", "选择"+row[0], false).OnClick(func() { a.chooseFile(row[1]) })
 			})
 		}
 		txt(c, "仅加载游戏根目录中的 PFS 文件。EXE 汉化请使用 Wine。", 12.5, 470, palette(c).muted)
@@ -181,11 +217,13 @@ func (a *App) renderOptions(c *ui.Context, g *Game) {
 				a.message = "请为附加补丁选择另一份资源"
 				return
 			}
-			g.Archive = d.Archive
-			g.ExtraArchive = d.ExtraArchive
-			g.DoubleResolution = d.DoubleResolution
-			a.persist()
-			a.sheet = "detail"
+			next := *g
+			next.Archive = d.Archive
+			next.ExtraArchive = d.ExtraArchive
+			next.DoubleResolution = d.DoubleResolution
+			if a.saveGame(g, next) {
+				a.sheet = "detail"
+			}
 		})
 	})
 }

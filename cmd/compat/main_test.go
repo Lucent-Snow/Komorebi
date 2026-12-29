@@ -39,6 +39,30 @@ func TestDemoAndScanPrivacy(t *testing.T) {
 	}
 }
 
+func TestPrepareFreshFlags(t *testing.T) {
+	out := new(bytes.Buffer)
+	usage(out)
+	if !strings.Contains(out.String(), "prepare [-fresh]") || !strings.Contains(out.String(), "UserData") {
+		t.Fatal("missing fresh-copy scope in help")
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("go.mod", []byte("module github.com/Lucent-Snow/Komorebi\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"-fresh"}, {"-fresh", ""}, {"-fresh", "one", "two"}, {"one", "-fresh"}, {"-unknown", "one"}} {
+		if err := run(append([]string{"prepare"}, args...), out); err != badArgs {
+			t.Fatal("accepted invalid arguments", args, err)
+		}
+	}
+	for _, args := range [][]string{{"one"}, {"-fresh", "one"}, {"-fresh", "--", "-one"}} {
+		// The empty repository has no application, so a valid request stops
+		// at the platform or bundle check before it can create a case.
+		if err := run(append([]string{"prepare"}, args...), out); err == nil || err == badArgs {
+			t.Fatal("unexpected argument handling", args, err)
+		}
+	}
+}
+
 func TestDryRunAndWrite(t *testing.T) {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		t.Skip("Mac evidence")
