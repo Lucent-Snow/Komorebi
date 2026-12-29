@@ -169,7 +169,7 @@ func (a *App) renderOptions(c *ui.Context, g *Game) {
 				if row[1] == "patch" && row[2] != "" {
 					ico(c, "close", "取消加载补丁", 15, palette(c).muted).OnClick(func() { d.ExtraArchive = "" })
 				}
-				action(c, "", "选择文件", false).OnClick(func() { a.chooseFile(row[1]) })
+				action(c, "", "选择"+row[0], false).OnClick(func() { a.chooseFile(row[1]) })
 			})
 		}
 		txt(c, "仅加载游戏根目录中的 PFS 文件。EXE 汉化请使用 Wine。", 12.5, 470, palette(c).muted)
@@ -181,11 +181,13 @@ func (a *App) renderOptions(c *ui.Context, g *Game) {
 				a.message = "请为附加补丁选择另一份资源"
 				return
 			}
-			g.Archive = d.Archive
-			g.ExtraArchive = d.ExtraArchive
-			g.DoubleResolution = d.DoubleResolution
-			a.persist()
-			a.sheet = "detail"
+			next := *g
+			next.Archive = d.Archive
+			next.ExtraArchive = d.ExtraArchive
+			next.DoubleResolution = d.DoubleResolution
+			if a.saveGame(g, next) {
+				a.sheet = "detail"
+			}
 		})
 	})
 }

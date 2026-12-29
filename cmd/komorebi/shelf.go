@@ -156,6 +156,8 @@ func (a *App) hero(c *ui.Context, s metrics, g *Game) {
 				}
 				if !a.ready[g.ID] {
 					label, symbol = "待关联", "link"
+				} else if g.ID == a.lib.Pinned {
+					label, symbol = "固定作品", "bookmark"
 				} else if g.Last > 0 {
 					label, symbol = "最近游玩", "time"
 				}
@@ -310,7 +312,7 @@ func (a *App) gameMenu(g *Game) func(*ui.Menu) {
 		if m.Item("作品详情").Chosen() {
 			a.openSheet("detail", g)
 		}
-		if m.Item("设为首页主图").Chosen() {
+		if m.Item(a.featureLabel(g)).Chosen() {
 			a.feature(g)
 		}
 		if m.Item("我的收藏").Checked(g.Favorite).Chosen() {
@@ -319,8 +321,7 @@ func (a *App) gameMenu(g *Game) func(*ui.Menu) {
 		m.Submenu("游玩进度", func(sm *ui.Menu) {
 			for i, n := range states {
 				if sm.Item(n).Checked(g.State == i).Chosen() {
-					g.State = i
-					a.persist()
+					a.setProgress(g, i)
 				}
 			}
 		})

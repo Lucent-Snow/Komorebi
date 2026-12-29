@@ -109,7 +109,7 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 	ui.Row(c).Padding(7, 26, 22).AlignItems(ui.Start).Gap(25).Children(func() {
 		ui.Column(c).Width(192).Gap(13).Children(func() {
 			a.poster(c, g, 192, 288, 13)
-			b := action(c, "photo", "设为首页主图", false).FillWidth()
+			b := action(c, "photo", a.featureLabel(g), false).FillWidth()
 			b.OnClick(func() { a.feature(g) })
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
@@ -142,7 +142,7 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 					} else if b.Hovered() {
 						b.Background(palette(c).ice)
 					}
-					b.OnClick(func() { g.State = i; a.persist() }).Children(func() { txt(c, name, 12.6, 550, fg) })
+					b.OnClick(func() { a.setProgress(g, i) }).Children(func() { txt(c, name, 12.6, 550, fg) })
 				}
 			})
 			line(c)
@@ -297,8 +297,11 @@ func (a *App) detachDialog(c *ui.Context, g *Game) {
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			action(c, "", "取消", false).OnClick(func() { a.openSheet("detail", g) })
 			action(c, "link", "确认解除", true).Disabled(a.active != nil || a.busy != "").OnClick(func() {
-				g.detach()
-				a.persist()
+				next := *g
+				next.detach()
+				if !a.saveGame(g, next) {
+					return
+				}
 				a.sheetOpen = false
 				a.message = "已解除关联，游戏原文件已保留"
 			})
@@ -312,9 +315,10 @@ func (a *App) removeDialog(c *ui.Context, g *Game) {
 		ui.Text(c, fmt.Sprintf("将移除《%s》的条目、收藏和游玩记录。游戏原文件、存档与本机备份都会保留。", g.Title)).FontSize(14).LineHeight(1.55).TextColor(palette(c).body)
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			action(c, "", "取消", false).OnClick(func() { a.sheetOpen = false })
-			action(c, "trash", "确认移除", true).Background(palette(c).coral).OnClick(func() {
-				a.lib.remove(g.ID)
-				a.persist()
+			action(c, "trash", "确认移除", true).Background(ui.Hex("#BE3155")).Disabled(a.active != nil || a.busy != "").OnClick(func() {
+				if !a.removeGame(g.ID) {
+					return
+				}
 				a.sheetOpen = false
 				a.message = "已从游戏库移除，原文件已保留"
 			})

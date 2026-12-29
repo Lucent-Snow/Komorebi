@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type App struct {
 	scanJob               *scanJob
 	message               string
 	ready                 map[string]bool
+	results               shelfResults
 	coreErr               string
 	images                map[string]*photo
 	loadingImage          bool
@@ -53,7 +55,8 @@ func newApp(l *Library, r Runtime) *App {
 }
 
 func (a *App) refresh() {
-	a.ready = map[string]bool{}
+	a.results = shelfResults{}
+	a.ready = make(map[string]bool, len(a.lib.Games))
 	for _, g := range a.lib.Games {
 		a.ready[g.ID] = g.files()
 	}
@@ -72,10 +75,45 @@ func (a *App) show() {
 }
 
 func (a *App) persist() {
-	a.refresh()
+	a.save()
+}
+
+func (a *App) save() bool {
+	a.results = shelfResults{}
 	if err := a.lib.save(a.rt.Data); err != nil {
 		a.message = "无法写入游戏库 · " + err.Error()
+		return false
 	}
+	return true
+}
+
+// Keep the open sheet and its draft intact if the atomic write fails.
+func (a *App) saveGame(g *Game, next Game) bool {
+	old := *g
+	*g = next
+	if !a.save() {
+		*g = old
+		return false
+	}
+	if old.Folder != g.Folder || old.Mode != g.Mode || old.Archive != g.Archive ||
+		old.Executable != g.Executable || old.Application != g.Application {
+		a.ready[g.ID] = g.files()
+	}
+	return true
+}
+
+func (a *App) removeGame(id string) bool {
+	old := *a.lib
+	// Library.remove compacts both slices in place.
+	a.lib.Games = slices.Clone(old.Games)
+	a.lib.History = slices.Clone(old.History)
+	a.lib.remove(id)
+	if !a.save() {
+		*a.lib = old
+		return false
+	}
+	delete(a.ready, id)
+	return true
 }
 
 func (a *App) navigate(page string) {
@@ -96,15 +134,39 @@ func (a *App) openSheet(kind string, g *Game) {
 }
 
 func (a *App) favorite(g *Game) {
-	g.Favorite = !g.Favorite
-	a.persist()
+	next := *g
+	next.Favorite = !next.Favorite
+	a.saveGame(g, next)
+}
+
+func (a *App) setProgress(g *Game, state int) {
+	next := *g
+	next.State = state
+	a.saveGame(g, next)
 }
 
 func (a *App) feature(g *Game) {
-	a.lib.Featured = g.ID
-	a.navigate("library")
-	a.lib.InstalledOnly = false
-	a.persist()
+	old, filtered := a.lib.Pinned, a.lib.InstalledOnly
+	if old == g.ID {
+		a.lib.Pinned = ""
+	} else {
+		a.lib.Pinned = g.ID
+		a.lib.InstalledOnly = false
+	}
+	if !a.save() {
+		a.lib.Pinned, a.lib.InstalledOnly = old, filtered
+		return
+	}
+	if old != g.ID {
+		a.navigate("library")
+	}
+}
+
+func (a *App) featureLabel(g *Game) string {
+	if a.lib.Pinned == g.ID {
+		return "取消固定主图"
+	}
+	return "设为首页主图"
 }
 
 func (a *App) switching(g *Game, mode string) {
@@ -112,8 +174,9 @@ func (a *App) switching(g *Game, mode string) {
 		a.message = "游戏退出后可以更换运行方式"
 		return
 	}
-	g.Mode = mode
-	a.persist()
+	next := *g
+	next.Mode = mode
+	a.saveGame(g, next)
 }
 
 func (a *App) apply() {
@@ -126,17 +189,20 @@ func (a *App) apply() {
 		a.message = "请填写游戏名称"
 		return
 	}
-	g.Title = t
-	g.Original = strings.TrimSpace(a.draft.Original)
-	g.Brand = strings.TrimSpace(a.draft.Brand)
-	g.Note = strings.TrimSpace(a.draft.Note)
-	g.Cover = a.draft.Cover
-	g.Banner = a.draft.Banner
+	next := *g
+	next.Title = t
+	next.Original = strings.TrimSpace(a.draft.Original)
+	next.Brand = strings.TrimSpace(a.draft.Brand)
+	next.Note = strings.TrimSpace(a.draft.Note)
+	next.Cover = a.draft.Cover
+	next.Banner = a.draft.Banner
 	if g.Alternate == "" {
-		g.Executable = a.draft.Executable
+		next.Executable = a.draft.Executable
+		next.WineLocale = a.draft.WineLocale
 	}
-	a.sheet = "detail"
-	a.persist()
+	if a.saveGame(g, next) {
+		a.sheet = "detail"
+	}
 }
 
 func (a *App) askFolder(target string) {
@@ -268,6 +334,13 @@ func (a *App) integrate(result Scan, target string) {
 		a.message = "发现多款游戏，请直接选择其中一款的目录"
 		return
 	}
+	// Import can replace an existing association, or prepend new records.
+	// Save one complete batch and restore existing pointer identities on error.
+	previous := *a.lib
+	previousGames := make([]Game, len(previous.Games))
+	for i, g := range previous.Games {
+		previousGames[i] = *g
+	}
 	count := 0
 	var first *Game
 	for _, item := range result.Items {
@@ -280,32 +353,42 @@ func (a *App) integrate(result Scan, target string) {
 			a.message = err.Error()
 			return
 		}
-		if first == nil {
-			first = g
-		}
 		if changed {
+			if first == nil {
+				first = g
+			}
 			count++
 		}
 	}
-	if target == "" {
-		a.navigate("library")
-		a.lib.InstalledOnly = false
-	}
-	if first != nil {
-		a.lib.Featured = first.ID
-	}
-	if target != "" {
-		a.openSheet("detail", first)
-	}
 	if count == 0 {
 		a.message = "游戏已在库中"
-	} else {
-		a.message = fmt.Sprintf("已关联 %d 款本机游戏", count)
+		if result.Skipped > 0 {
+			a.message = "没有新增游戏，部分项目已跳过"
+		}
+		return
 	}
+	showImported := target == "" && !a.sheetOpen
+	if showImported {
+		a.lib.InstalledOnly = false
+		a.lib.Featured = first.ID
+	}
+	if !a.save() {
+		*a.lib = previous
+		for i, g := range previous.Games {
+			*g = previousGames[i]
+		}
+		return
+	}
+	a.refresh()
+	if showImported {
+		a.navigate("library")
+	} else if target != "" && (!a.sheetOpen || a.sheet == "detail" && a.selected == target) {
+		a.openSheet("detail", first)
+	}
+	a.message = fmt.Sprintf("已关联 %d 款本机游戏", count)
 	if result.Skipped > 0 || len(result.Problems) > 0 {
 		a.message += " · 部分项目已跳过"
 	}
-	a.persist()
 }
 
 func (a *App) backup(g *Game) {

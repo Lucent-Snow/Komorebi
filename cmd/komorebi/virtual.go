@@ -8,6 +8,30 @@ type viewportFilter struct {
 	installedOnly bool
 }
 
+// Results are invalidated by saves and by the focus-time filesystem check.
+// Scrolling or hovering does not change library membership or search order.
+type shelfResults struct {
+	lib    *Library
+	key    viewportFilter
+	rows   []*Game
+	counts navCounts
+}
+
+func (a *App) shelfRows() []*Game {
+	key := viewportFilter{a.page, a.query, a.lib.Sort, a.lib.InstalledOnly}
+	if a.results.lib != a.lib {
+		a.results = shelfResults{lib: a.lib, counts: a.sidebarCounts()}
+	}
+	if a.results.key != key || a.results.rows == nil {
+		a.results.key = key
+		a.results.rows = a.lib.filtered(key.page, key.query, a.ready)
+		if a.results.rows == nil {
+			a.results.rows = []*Game{}
+		}
+	}
+	return a.results.rows
+}
+
 // Each layout keeps its own measured row heights. A grid row has several
 // games, a list row one, and history rows are plays rather than games.
 type shelfViewport struct {
@@ -100,6 +124,11 @@ func (a *App) shelf(c *ui.Context, rows []*Game, s metrics) {
 }
 
 func (a *App) featuredGame(rows []*Game) *Game {
+	if a.lib.Pinned != "" {
+		if g := a.lib.game(a.lib.Pinned); g != nil && (!a.lib.InstalledOnly || a.ready[g.ID]) {
+			return g
+		}
+	}
 	if g := a.lib.game(a.lib.Featured); g != nil && (!a.lib.InstalledOnly || a.ready[g.ID]) {
 		return g
 	}

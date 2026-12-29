@@ -58,7 +58,7 @@ func (a *App) view(c *ui.Context) {
 		a.page = "library"
 	}
 	a.shortcuts(c)
-	rows := a.lib.filtered(a.page, a.query, a.ready)
+	rows := a.shelfRows()
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(palette(c).paper).Children(func() {
 		a.sidebar(c, s)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -85,7 +85,7 @@ func (a *App) sidebar(c *ui.Context, s metrics) {
 				txt(c, "KOMOREBI", 9.7, 650, palette(c).muted).LetterSpacing(1.7)
 			})
 		})
-		counts := a.sidebarCounts()
+		counts := a.results.counts
 		itemHeight, gap := float32(40), float32(4)
 		if s.h-h < 535 {
 			itemHeight, gap = 36, 2

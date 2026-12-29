@@ -117,6 +117,7 @@ type Library struct {
 	Games         []*Game
 	History       []Play `json:",omitempty"`
 	Featured      string `json:",omitempty"`
+	Pinned        string `json:",omitempty"`
 	WinePath      string `json:",omitempty"`
 	Sort          int    `json:",omitempty"`
 	List          bool   `json:",omitempty"`
@@ -145,6 +146,9 @@ func (l *Library) remove(id string) {
 	l.History = slices.DeleteFunc(l.History, func(p Play) bool { return p.GameID == id })
 	if l.Featured == id {
 		l.Featured = ""
+	}
+	if l.Pinned == id {
+		l.Pinned = ""
 	}
 }
 
