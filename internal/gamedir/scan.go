@@ -2,6 +2,7 @@
 package gamedir
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -151,13 +152,13 @@ func Inspect(folder, forceExe string) (*Candidate, error) {
 	if forceExe != "" && (filepath.Dir(forceExe) != folder || !validExe(forceExe)) {
 		return nil, os.ErrInvalid
 	}
-	g, _, err := inspect(folder, forceExe, "")
+	g, _, err := inspect(context.Background(), folder, forceExe, "")
 	return g, err
 }
 
 // Explicit files have already passed the header check. Return the listing on a
 // miss so Discover can visit child directories without reading it again.
-func inspect(folder, forceExe, forceArchive string) (*Candidate, []os.DirEntry, error) {
+func inspect(ctx context.Context, folder, forceExe, forceArchive string) (*Candidate, []os.DirEntry, error) {
 	info, err := os.Lstat(folder)
 	if err != nil {
 		return nil, nil, err
@@ -170,6 +171,9 @@ func inspect(folder, forceExe, forceArchive string) (*Candidate, []os.DirEntry, 
 	}
 	if hasExt(folder, ".app") && localFile(filepath.Join(folder, "Contents/Info.plist")) {
 		return &Candidate{Folder: folder, Application: folder, Mode: mac, Engine: "macOS"}, nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil {
@@ -184,6 +188,9 @@ func inspect(folder, forceExe, forceArchive string) (*Candidate, []os.DirEntry, 
 	}
 	var cover, banner string
 	for _, item := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if !item.Type().IsRegular() || strings.HasPrefix(item.Name(), ".") {
 			continue
 		}
@@ -234,10 +241,19 @@ type Scan struct {
 
 // Discover stops at game roots, skips symlinked children and caps the search depth and result count.
 func Discover(paths []string) Scan {
+	return DiscoverContext(context.Background(), paths)
+}
+
+// DiscoverContext checks for cancellation between paths and directory entries.
+// It discards the entire batch after any in-flight filesystem call returns.
+func DiscoverContext(ctx context.Context, paths []string) Scan {
 	var report Scan
 	checked := map[string]bool{}
 	var walk func(string, int)
 	walk = func(path string, depth int) {
+		if ctx.Err() != nil {
+			return
+		}
 		if len(checked) >= 600 || len(report.Items) >= 200 {
 			report.Skipped++
 			return
@@ -260,7 +276,10 @@ func Discover(paths []string) Scan {
 			return
 		}
 		checked[folder] = true
-		g, entries, err := inspect(folder, forceExe, forceArchive)
+		g, entries, err := inspect(ctx, folder, forceExe, forceArchive)
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			report.Problems = append(report.Problems, err.Error())
 			return
@@ -273,6 +292,9 @@ func Discover(paths []string) Scan {
 			return
 		}
 		for _, f := range entries {
+			if ctx.Err() != nil {
+				return
+			}
 			if !f.IsDir() || strings.HasPrefix(f.Name(), ".") {
 				continue
 			}
@@ -284,7 +306,13 @@ func Discover(paths []string) Scan {
 		}
 	}
 	for _, p := range paths {
+		if ctx.Err() != nil {
+			break
+		}
 		walk(canonical(p), 0)
+	}
+	if ctx.Err() != nil {
+		return Scan{}
 	}
 	return report
 }

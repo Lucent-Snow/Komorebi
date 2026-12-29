@@ -320,10 +320,7 @@ func (a *App) scan(paths []string, target string) {
 	job := a.beginScan()
 	rt, win := a.rt, a.win
 	go func() {
-		var result Scan
-		if job.ctx.Err() == nil {
-			result = discover(paths)
-		}
+		result := discoverContext(job.ctx, paths)
 		var last time.Time
 		rt.probeBatch(job.ctx, result.Items, func(done, total int) {
 			// Each Window.Update redraws the shelf. Coalesce short probes.

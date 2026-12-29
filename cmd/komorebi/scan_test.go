@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -33,6 +34,55 @@ func TestProbeProgress(t *testing.T) {
 		games[1].Probe != artemis.Rejected || games[1].Mode != wine ||
 		games[2].Probe != artemis.Rejected || games[2].Mode != native {
 		t.Fatal("incorrect probe status or launch route")
+	}
+}
+
+// Cancel during a synchronous walk without relying on disk speed or sleeps.
+type cancelDuringWalk struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (c *cancelDuringWalk) Err() error {
+	c.remaining--
+	if c.remaining == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestCancelDiscoveryDuringEnumeration(t *testing.T) {
+	dir := t.TempDir()
+	first := put(t, dir, "first/story.exe", "MZ")
+	collection := filepath.Join(dir, "collection")
+	const siblings, files = 8, 64
+	for i := range siblings {
+		put(t, collection, fmt.Sprintf("%d/story.exe", i), "MZ")
+	}
+	for i := range files {
+		put(t, collection, fmt.Sprintf("0/%d.exe", i), "MZ")
+	}
+	paths := []string{first, collection}
+	a := newApp(&Library{Version: schema}, Runtime{Data: dir})
+	job := a.beginScan()
+	defer job.cancel()
+	// The first candidate has been found, and the large child is still being
+	// checked. Allow a few checks to unwind, but not a pass over its siblings.
+	walk := &cancelDuringWalk{Context: job.ctx, cancel: a.cancelScan, remaining: files}
+	got := discoverContext(walk, paths)
+	if job.ctx.Err() == nil || walk.remaining <= -siblings {
+		t.Fatal("cancellation did not stop the walk", walk.remaining)
+	}
+	if len(got.Items) != 0 || got.Skipped != 0 || len(got.Problems) != 0 {
+		t.Fatal("canceled scan returned a partial batch", got)
+	}
+	a.finishScan(job, got, "")
+	if a.mustWait() || len(a.lib.Games) != 0 || regular(filepath.Join(dir, "library.json")) {
+		t.Fatal("canceled discovery kept the shelf busy or imported a partial batch")
+	}
+	if retry := discover(paths); len(retry.Items) != siblings+1 {
+		t.Fatal("incomplete retry", retry)
 	}
 }
 

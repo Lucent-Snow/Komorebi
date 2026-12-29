@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -121,9 +122,16 @@ type Scan struct {
 }
 
 func discover(paths []string) Scan {
-	s := gamedir.Discover(paths)
+	return discoverContext(context.Background(), paths)
+}
+
+func discoverContext(ctx context.Context, paths []string) Scan {
+	s := gamedir.DiscoverContext(ctx, paths)
 	out := Scan{Skipped: s.Skipped, Problems: s.Problems}
 	for _, c := range s.Items {
+		if ctx.Err() != nil {
+			return Scan{}
+		}
 		out.Items = append(out.Items, fromCandidate(c))
 	}
 	return out
