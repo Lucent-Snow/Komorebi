@@ -295,7 +295,8 @@ func report(repo string, args []string, out io.Writer) error {
 		if s.Extra && r.Patch != "resources" && r.Patch != "mixed" && r.Patch != "official" {
 			return errors.New("使用了附加资源，请确认补丁类型")
 		}
-		r.Revision, r.MacOS, r.Engine, r.Probe = c.Revision, c.MacOS, c.Engine, c.Probe
+		r.Revision, r.MacOS, r.Arch = c.Revision, c.MacOS, c.Arch
+		r.Engine, r.Probe = c.Engine, c.Probe
 		r.Scale = s.Scale
 		r.Evidence = "session"
 		if s.State == "failed" {

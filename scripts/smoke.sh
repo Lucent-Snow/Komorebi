@@ -23,8 +23,10 @@ id=$(printf '%s\n' "$result" | awk 'NR==1 {print $2}')
 test -f ".local/plays/$id/profile/library.json"
 printf 'changed' > ".local/plays/$id/game/fiction/data.pfs"
 test "$(cat "$work/fiction/data.pfs")" = pf8
-if ./build/compat report -route native -pass title "$id" >/dev/null 2>&1; then
+if ./build/compat report -id v999999999 -lang ja -edition trial -patch none \
+    -route native -pass title "$id" > "$work/invalid.log" 2>&1; then
   echo "未运行的副本不能生成通过记录" >&2
   exit 1
 fi
+grep -q '没有 native 启动记录' "$work/invalid.log"
 echo 'Smoke checks passed · probe rejection, isolated profile, unchanged source'

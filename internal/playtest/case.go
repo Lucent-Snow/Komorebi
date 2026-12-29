@@ -26,7 +26,7 @@ const App = "build/Komorebi.app"
 var caseID = regexp.MustCompile("^[a-f0-9]{12}$")
 
 type Case struct {
-	Revision, MacOS, Engine, Probe, GameID string
+	Revision, MacOS, Arch, Engine, Probe, GameID string
 }
 
 type Session struct {
@@ -189,7 +189,7 @@ func Prepare(repo, revision, source string) (string, Case, error) {
 	if probe == "" {
 		probe = compat.NoProbe
 	}
-	c = Case{revision, version, compat.Engine(candidate), probe, g.ID}
+	c = Case{Revision: revision, MacOS: version, Arch: runtime.GOARCH, Engine: compat.Engine(candidate), Probe: probe, GameID: g.ID}
 	data, err = json.Marshal(c)
 	if err != nil || os.WriteFile(filepath.Join(dir, "case.json"), data, 0600) != nil {
 		return "", Case{}, errors.New("不能保存本地测试信息")
@@ -213,6 +213,10 @@ func Read(repo, id string) (string, Case, error) {
 	if err != nil || json.Unmarshal(b, &c) != nil || c.GameID == "" {
 		return "", c, errors.New("无法读取本次测试")
 	}
+	if c.Arch == "" {
+		// The initial format predated this field. Prepare was arm64-only.
+		c.Arch = "arm64"
+	}
 	return dir, c, nil
 }
 
@@ -222,7 +226,7 @@ func Open(repo, revision, id string) error {
 		return err
 	}
 	v, err := Platform()
-	if err != nil || v != c.MacOS || revision != c.Revision {
+	if err != nil || v != c.MacOS || c.Arch != runtime.GOARCH || revision != c.Revision {
 		return errors.New("系统或应用版本有变，请重新 prepare")
 	}
 	app, err := Bundle(repo, revision)

@@ -29,7 +29,7 @@ func TestSessionIsolationAndLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := Case{strings.Repeat("a", 40), "15.3", "artemis-pf8", "recognized", "fictional"}
+	c := Case{Revision: strings.Repeat("a", 40), MacOS: "15.3", Arch: "arm64", Engine: "artemis-pf8", Probe: "recognized", GameID: "fictional"}
 	b, _ := json.Marshal(c)
 	if err := os.WriteFile(filepath.Join(dir, "case.json"), b, 0600); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Lucent-Snow/Komorebi/internal/compat"
+	"github.com/Lucent-Snow/Komorebi/internal/playtest"
 )
 
 func TestDemoAndScanPrivacy(t *testing.T) {
@@ -75,5 +77,92 @@ func TestDryRunAndWrite(t *testing.T) {
 	}
 	if err := report(dir, append(args, "-pass", "title", folder), out); err == nil {
 		t.Fatal("false pass")
+	}
+}
+
+// The launcher writes private, route-specific records. Only measured settings
+// and explicitly declared observations may cross into the public JSON.
+func TestSessionToReport(t *testing.T) {
+	repo := t.TempDir()
+	t.Chdir(repo)
+	if err := os.WriteFile("go.mod", []byte("module github.com/Lucent-Snow/Komorebi\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const id = "fafafafacafe"
+	dir := filepath.Join(repo, ".local", "plays", id)
+	game, profile := filepath.Join(dir, "game", "私有目录"), filepath.Join(dir, "profile")
+	for _, folder := range []string{game, profile} {
+		if err := os.MkdirAll(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := playtest.Case{Revision: strings.Repeat("c", 40), MacOS: "15.5", Arch: "arm64", Engine: "artemis-pf8", Probe: "recognized", GameID: "private-id"}
+	data, _ := json.Marshal(c)
+	if err := os.WriteFile(filepath.Join(dir, "case.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(route string, extra ...string) (string, error) {
+		t.Helper()
+		args := []string{"report", "-id", "v999999999", "-lang", "en", "-patch", "none", "-edition", "trial", "-route", route}
+		args = append(args, extra...)
+		out := new(bytes.Buffer)
+		err := run(append(args, id), out)
+		if strings.Contains(out.String(), id) || strings.Contains(out.String(), c.GameID) || strings.Contains(out.String(), "私有目录") || strings.Contains(out.String(), repo) {
+			t.Fatal("private case data leaked")
+		}
+		return out.String(), err
+	}
+	if _, err := invoke("native", "-pass", "title"); err == nil {
+		t.Fatal("unobserved case")
+	}
+	native, err := playtest.Start(profile, c.GameID, game, "core", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke("native", "-pass", "title"); err == nil {
+		t.Fatal("running session counted")
+	}
+	if err = native.Finish(profile, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke("wine", "-wine-version", "10.0", "-pass", "title"); err == nil {
+		t.Fatal("native result applied to wine")
+	}
+	w, err := playtest.Start(profile, c.GameID, game, "wine", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Finish(profile, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke("wine", "-wine-version", "10.0", "-pass", "title"); err == nil {
+		t.Fatal("failed attempt counted as success")
+	}
+	if _, err := invoke("wine", "-wine-version", "10.0", "-fail", "title", "-issue", "startup", "-write"); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := invoke("native", "-pass", "title,story")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := compat.Decode([]byte(preview))
+	if err != nil || r.Scale != 2 || r.Wine != "" || r.Revision != c.Revision || r.Arch != c.Arch || r.Checks["audio"] != compat.Unknown {
+		t.Fatal(err, r)
+	}
+	if _, err := invoke("native", "-pass", "title,story", "-write"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := compat.ReadAll(repo)
+	if err != nil || len(all) != 2 {
+		t.Fatal(err)
+	}
+	for _, r := range all {
+		if r.Route == "wine" && (r.Scale != 0 || r.Wine != "10.0" || r.Evidence != "attempt" || r.Summary() != "有失败项") {
+			t.Fatal(r)
+		}
+	}
+	out := new(bytes.Buffer)
+	if err := run([]string{"matrix"}, out); err != nil || !strings.Contains(out.String(), "wine 10.0") || !strings.Contains(out.String(), "native 2×") {
+		t.Fatal(err, out)
 	}
 }
