@@ -91,6 +91,38 @@ func TestWineRegionAndScanControls(t *testing.T) {
 	}
 }
 
+func TestFirstWineSetupPreservesSelection(t *testing.T) {
+	dir := t.TempDir()
+	g := newGame(works[1])
+	g.Folder, g.Mode, g.Executable = dir, wine, put(t, dir, "book.exe", "MZ")
+	a := newApp(&Library{Version: schema, Games: []*Game{newGame(works[0]), g}}, Runtime{Data: dir})
+	tt := ui.NewTester(a.view, 920, 625)
+	navClick(t, tt, "配置 Wine · "+g.Title)
+	_, choose := tt.AccessByRole(ui.RoleButton, "选择程序")
+	_, confirm := tt.AccessByRole(ui.RoleButton, "确认启动")
+	if a.sheet != "setupWine" || a.selected != g.ID || !choose || confirm {
+		t.Fatal("missing or ambiguous setup", a.sheet, tt.Texts())
+	}
+	a.setWine(g.Executable)
+	if a.lib.WinePath != "" || a.sheet != "setupWine" {
+		t.Fatal("accepted a game in place of Wine")
+	}
+	bin := put(t, dir, "wine", "fixture")
+	if err := os.Chmod(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.setWine(bin)
+	tt.Frame()
+	_, confirm = tt.AccessByRole(ui.RoleButton, "确认启动")
+	if a.sheet != "confirm" || a.selected != g.ID || !confirm || a.active != nil || a.busy != "" {
+		t.Fatal("configuration must return to the same game's confirmation")
+	}
+	navClick(t, tt, "取消")
+	if l, err := loadLibrary(dir); err != nil || l.WinePath != bin || len(l.History) != 0 {
+		t.Fatal("unexpected state after cancellation", err)
+	}
+}
+
 func TestFirstRowAtShortHeights(t *testing.T) {
 	for _, size := range [][2]int{
 		{920, 625}, {930, 625}, {1100, 625}, {1128, 625}, {1185, 625}, {1330, 625},

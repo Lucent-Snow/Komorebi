@@ -87,7 +87,7 @@ func (a *App) dialogs(c *ui.Context, s metrics) {
 		if a.sheet == "settings" || a.sheet == "render" {
 			w = 553
 		}
-		if a.sheet == "remove" || a.sheet == "detach" || a.sheet == "confirm" {
+		if a.sheet == "remove" || a.sheet == "detach" || a.sheet == "confirm" || a.sheet == "setupWine" {
 			w = 440
 		}
 		panel.Width(min(w, s.w-60)).Radius(21).Background(palette(c).face).Shadow(0, 14, 55, 0, ui.RGBA(18, 44, 77, .22)).Clip()
@@ -110,7 +110,7 @@ func (a *App) dialogs(c *ui.Context, s metrics) {
 			a.detachDialog(c, g)
 		case "remove":
 			a.removeDialog(c, g)
-		case "confirm":
+		case "confirm", "setupWine":
 			a.confirmDialog(c, g)
 		}
 	})
@@ -326,19 +326,32 @@ func (g *Game) saveLabel(dir string) string {
 }
 
 func (a *App) confirmDialog(c *ui.Context, g *Game) {
-	a.modalTop(c, "通过 Wine 启动")
+	setup := a.sheet == "setupWine"
+	title, hint := "通过 Wine 启动", "请确认这是你信任的游戏主程序。"
+	if setup {
+		title, hint = "选择 Wine", "请先选择已安装且可信的 Wine。选好后仍需确认启动。"
+	}
+	a.modalTop(c, title)
 	ui.Column(c).Padding(2, 25, 24).Gap(15).Children(func() {
-		ui.Text(c, "请确认这是你信任的游戏主程序。").FontSize(14).TextColor(palette(c).body)
+		ui.Text(c, hint).FontSize(14).TextColor(palette(c).body)
 		ui.Column(c).Padding(12).Radius(10).Background(palette(c).ice).Gap(5).Children(func() {
+			txt(c, g.Title, 14, 640, palette(c).ink).TruncateMiddle().Tooltip(g.Title)
 			txt(c, filepath.Base(g.Executable), 14, 620, palette(c).ink).TruncateMiddle().Tooltip(g.Executable)
 			txt(c, shortPath(g.wineFolder()), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(g.wineFolder())
-			txt(c, "Wine 区域 · "+g.localeName(), 12.5, 500, palette(c).body)
+			if !setup {
+				txt(c, "Wine 区域 · "+g.localeName(), 12.5, 500, palette(c).body)
+				txt(c, shortPath(a.lib.WinePath), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(a.lib.WinePath)
+			}
 		})
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			action(c, "edit", "更换主程序", false).OnClick(func() { a.openSheet("edit", g) })
 			ui.Spacer(c)
 			action(c, "", "取消", false).OnClick(func() { a.sheetOpen = false })
-			action(c, "play", "确认启动", true).OnClick(func() { a.launch(g, true) })
+			if setup {
+				action(c, "folder", "选择程序", true).OnClick(func() { a.chooseFile("wine") })
+			} else {
+				action(c, "play", "确认启动", true).OnClick(func() { a.launch(g, true) })
+			}
 		})
 	})
 }

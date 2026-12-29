@@ -266,13 +266,7 @@ func (a *App) chooseFile(kind string) {
 			path := canonical(paths[0])
 			switch kind {
 			case "wine":
-				exe := wineProgram(path)
-				if exe == "" {
-					a.message = "未识别到 Wine 可执行文件"
-					return
-				}
-				a.lib.WinePath = exe
-				a.persist()
+				a.setWine(path)
 			case "baseArchive", "patch":
 				if !sameFile(filepath.Dir(path), a.draft.Folder) || !magic(path, "pf8") {
 					a.message = "请选择同一游戏目录内的 PF8 资源"
@@ -417,6 +411,23 @@ func (a *App) backup(g *Game, dir string) {
 	}()
 }
 
+func (a *App) setWine(path string) {
+	exe := wineProgram(path)
+	if exe == "" {
+		a.message = "未识别到 Wine 可执行文件"
+		return
+	}
+	old := a.lib.WinePath
+	a.lib.WinePath = exe
+	if !a.save() {
+		a.lib.WinePath = old
+		return
+	}
+	if a.sheetOpen && a.sheet == "setupWine" {
+		a.sheet = "confirm"
+	}
+}
+
 func (a *App) launch(g *Game, confirmed bool) {
 	if a.active != nil {
 		a.message = "已有一款游戏在运行"
@@ -430,8 +441,7 @@ func (a *App) launch(g *Game, confirmed bool) {
 		return
 	}
 	if g.Mode == wine && !program(a.lib.WinePath) {
-		a.openSheet("settings", nil)
-		a.message = "此游戏需要先选择 Wine"
+		a.openSheet("setupWine", g)
 		return
 	}
 	if g.Mode == wine && !confirmed && g.Alternate == "" {

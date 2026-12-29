@@ -24,6 +24,8 @@ func (a *App) shelfAction(g *Game) shelfAction {
 		}
 	case !a.ready[g.ID]:
 		act.label, act.icon, act.route = "关联目录", "link", "待关联"
+	case g.Mode == wine && a.lib.WinePath == "":
+		act.label, act.icon = "配置 Wine", "settings"
 	case g.Last > 0:
 		act.label = "启动游戏"
 	}

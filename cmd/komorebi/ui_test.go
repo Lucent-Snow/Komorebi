@@ -257,7 +257,7 @@ func TestEditAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	click("确认移除")
-	if !tt.HasText("第一部作品，从这里开始") || len(l.Games) != 0 {
+	if _, ok := tt.Access("选择游戏文件夹"); !ok || len(l.Games) != 0 {
 		t.Fatal(tt.Texts())
 	}
 }
