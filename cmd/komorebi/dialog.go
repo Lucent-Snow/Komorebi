@@ -269,22 +269,49 @@ func shortPath(s string) string {
 }
 
 func (a *App) saveMenu(m *ui.Menu, g *Game) {
-	saves := g.saveDir(g.Mode)
+	dirs := g.saveDirs(g.Mode)
 	backups := filepath.Join(a.rt.Data, "Backups", g.ID)
-	has := directory(saves)
-	if !has {
+	options := func(m *ui.Menu, dir string) {
+		// A second location can appear between opening the menu and making
+		// a choice. Keep the command attached to the original directory.
+		if m.Item("打开存档目录").ID("open:" + dir).Tooltip(dir).Chosen() {
+			_ = mygo.Shell.OpenPath(dir)
+		}
+		if m.Item("备份为 ZIP").ID("zip:" + dir).Tooltip(dir).Disabled(a.active != nil || a.busy != "").Chosen() {
+			a.backup(g, dir)
+		}
+	}
+	switch len(dirs) {
+	case 0:
 		m.Item("未检测到本版本的存档").Disabled(true)
-		m.Separator()
+	case 1:
+		options(m, dirs[0])
+	default:
+		for i, dir := range dirs {
+			label := fmt.Sprintf("%d · %s", i+1, g.saveLabel(dir))
+			m.Submenu(label, func(sub *ui.Menu) { options(sub, dir) }).Tooltip(dir)
+		}
 	}
-	if m.Item("打开存档目录").Disabled(!has).Chosen() {
-		_ = mygo.Shell.OpenPath(saves)
-	}
-	if m.Item("备份为 ZIP").Disabled(!has || a.active != nil || a.busy != "").Chosen() {
-		a.backup(g)
-	}
+	m.Separator()
 	if m.Item("查看本机备份").Disabled(!directory(backups)).Chosen() {
 		_ = mygo.Shell.OpenPath(backups)
 	}
+}
+
+func (g *Game) saveLabel(dir string) string {
+	folder := g.Folder
+	if g.Mode == wine {
+		folder = g.wineFolder()
+	}
+	if rel, err := filepath.Rel(folder, dir); err == nil && filepath.IsLocal(rel) {
+		return rel
+	}
+	users := filepath.Join(g.Prefix, "drive_c", "users")
+	if rel, err := filepath.Rel(users, dir); err == nil && filepath.IsLocal(rel) {
+		user, _, _ := strings.Cut(rel, string(filepath.Separator))
+		return "Wine · " + user + " · " + filepath.Base(dir)
+	}
+	return shortPath(dir)
 }
 
 func (a *App) confirmDialog(c *ui.Context, g *Game) {

@@ -2,11 +2,42 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSaveMenuSelectsOneDirectory(t *testing.T) {
+	a := navigationFixture(t)
+	g := a.lib.Games[1]
+	put(t, g.Folder, "savedata/a.dat", "test")
+	tt := ui.NewTester(a.view, 920, 625)
+	navClick(t, tt, "游戏详情")
+	navClick(t, tt, "存档")
+	if !slices.Contains(tt.Menu(), "备份为 ZIP") {
+		t.Fatal("single save folder needs no extra menu", tt.Menu())
+	}
+	tt.CloseMenu()
+	put(t, g.Folder, "savedata_chs/b.dat", "test")
+	a.active = &playing{ID: g.ID, Mode: native}
+	navClick(t, tt, "存档")
+	options := tt.Menu()
+	if !slices.Contains(options, "1 · savedata") || !slices.Contains(options, "2 · savedata_chs") || slices.Contains(options, "备份为 ZIP") {
+		t.Fatal("ambiguous save locations", options)
+	}
+	if err := tt.ChooseMenuItem("2 · savedata_chs", "备份为 ZIP"); err == nil || a.busy != "" {
+		t.Fatal("must not back up a running game")
+	}
+	tt.CloseMenu()
+	g.Mode, g.Prefix = wine, t.TempDir()
+	path := filepath.Join(g.Prefix, "drive_c", "users", "Guest", "AppData", "Roaming", "Studio", "Title")
+	if got := g.saveLabel(path); got != "Wine · Guest · Title" {
+		t.Fatal(got)
+	}
+}
 
 func TestWineRegionAndScanControls(t *testing.T) {
 	dir := t.TempDir()

@@ -391,7 +391,7 @@ func (a *App) integrate(result Scan, target string) {
 	}
 }
 
-func (a *App) backup(g *Game) {
+func (a *App) backup(g *Game, dir string) {
 	if a.busy != "" || a.active != nil {
 		a.message = "请先退出游戏再备份"
 		return
@@ -399,7 +399,7 @@ func (a *App) backup(g *Game) {
 	a.busy = "正在备份…"
 	game := *g
 	go func() {
-		path, err := a.rt.backup(game, time.Now())
+		path, err := a.rt.backupAt(game, dir, time.Now())
 		a.win.Update(func() {
 			a.busy = ""
 			if err != nil {
