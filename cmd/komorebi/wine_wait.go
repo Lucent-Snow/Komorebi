@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-var errWineWaitUnavailable = errors.New("无法确认实测副本的 Wine 前缀或同目录的 wineserver")
+var errWineWaitUnavailable = errors.New("无法确认独立 Wine 环境或同目录的 wineserver")
 
 // waitForWine is called after cmd.Wait. Even a failed launcher may have
 // handed the game off to another Windows process. Never wait on a shared prefix.
 // The returned interval includes Wine's idle shutdown delay, not just play time.
 func (r Runtime) waitForWine(ctx context.Context, g Game, cmd *exec.Cmd, testProfile bool, onWaiting func()) (time.Duration, error) {
-	if !testProfile || g.Mode != wine {
+	if (!testProfile && g.SteamAppID == 0) || g.Mode != wine {
 		return 0, nil
 	}
 	if cmd == nil || cmd.ProcessState == nil {
@@ -26,7 +26,13 @@ func (r Runtime) waitForWine(ctx context.Context, g Game, cmd *exec.Cmd, testPro
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	observer, err := r.wineObserver(ctx, g, cmd)
+	var observer *exec.Cmd
+	var err error
+	if testProfile {
+		observer, err = r.wineObserver(ctx, g, cmd)
+	} else {
+		observer, err = r.steamObserver(ctx, g, cmd)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -36,7 +42,7 @@ func (r Runtime) waitForWine(ctx context.Context, g Game, cmd *exec.Cmd, testPro
 func (r Runtime) wineObserver(ctx context.Context, g Game, cmd *exec.Cmd) (*exec.Cmd, error) {
 	caseDir := filepath.Dir(r.Data)
 	if filepath.Base(r.Data) != "profile" || filepath.Dir(g.Folder) != filepath.Join(caseDir, "game") ||
-		g.Prefix != "" || g.Alternate != "" || cmd.Dir != g.Folder ||
+		g.SteamAppID != 0 || g.Prefix != "" || g.Alternate != "" || cmd.Dir != g.Folder ||
 		!slices.Equal(cmd.Args, []string{cmd.Path, g.Executable}) {
 		return nil, errWineWaitUnavailable
 	}

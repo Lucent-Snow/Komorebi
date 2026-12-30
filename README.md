@@ -8,6 +8,8 @@
 
 **兼容性以实测范围为准。** PF8 文件头是线索，内核探测可以确认资源格式，只有实际游玩才能确认正文、声音和存读档。每种发行版、补丁和启动路线分开记录。公开报告见 [compat/reports](compat/reports)，运行 `./build/compat matrix` 查看汇总。空目录表示还没有经合并的实测报告。
 
+**本机 Steam（实验性）**　单独导入 Windows 版 Steam 游戏目录时，木漏日会尝试从本地清单补全标题。连接 Mac 客户端需要另装组件，并在「编辑资料」按作品开启，默认关闭。请先阅读[本机 Steam 配置与限制](docs/steam.md)和 [Wine 兼容环境](docs/wine32.md)。
+
 ## 第一次运行
 
 需要 Git、make、Go 1.27.3 或支持自动选择此工具链的 Go。构建应用还需要 Apple Silicon、macOS 14 以上、Xcode Command Line Tools 和 Python 3。第一次构建可能需要联网取 Go 工具链、锁定的依赖和指定的内核包。

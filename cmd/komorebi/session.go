@@ -21,7 +21,7 @@ const (
 )
 
 func (r Runtime) validateTrial(g Game) error {
-	if g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
+	if g.SteamAppID != 0 || g.Wine32 || g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
 		return errors.New(fixedTrial)
 	}
 	return playtest.ValidateCopy(r.Data, g.ID, g.Folder)
@@ -83,9 +83,10 @@ func (r Runtime) runGame(g Game, bin string, test bool, started func(time.Time, 
 		return out
 	}
 	out.diagnosis = hint.message()
+	private := test || g.SteamAppID != 0
 	if errors.Is(out.exitErr, exec.ErrWaitDelay) {
 		out.elapsed = max(0, out.elapsed-cmd.WaitDelay)
-		if !test {
+		if !private {
 			// A shared prefix may contain unrelated sessions. Do not monitor
 			// or stop them, or take an open pipe as proof that a game ended.
 			out.observeErr = exec.ErrWaitDelay
@@ -93,7 +94,7 @@ func (r Runtime) runGame(g Game, bin string, test bool, started func(time.Time, 
 		}
 		out.exitErr = nil // The process succeeded. Check its private prefix below.
 	}
-	if !test && out.elapsed < 2*time.Second && out.diagnosis == "" {
+	if !private && out.elapsed < 2*time.Second && out.diagnosis == "" {
 		// A wrapper can close stderr before handing off to another process.
 		// Never infer a child exit from a quickly returned wrapper alone.
 		out.observeErr = errWineWaitUnavailable
@@ -151,6 +152,9 @@ func (r gameResult) feedback(mode string) (string, bool) {
 func (a *App) beginGame(g Game) {
 	rt, win, bin, test := a.rt, a.win, a.lib.WinePath, a.testProfile
 	a.busy = "正在启动…"
+	if !test && g.Mode == wine && g.SteamAppID != 0 {
+		a.busy = "正在检查 Steam 连接与许可…"
+	}
 	a.sheetOpen = false
 	go func() {
 		p := &playing{ID: g.ID, Mode: g.Mode}

@@ -90,6 +90,9 @@ func (a *App) dialogs(c *ui.Context, s metrics) {
 		if a.sheet == "remove" || a.sheet == "detach" || a.sheet == "confirm" || a.sheet == "setupWine" {
 			w = 440
 		}
+		if g != nil && a.sheet == "confirm" && a.steamSelected(g) {
+			w = 506
+		}
 		panel.Width(min(w, s.w-60)).Radius(21).Background(palette(c).face).Shadow(0, 14, 55, 0, ui.RGBA(18, 44, 77, .22)).Clip()
 		if a.sheet == "settings" {
 			a.settings(c)
@@ -198,7 +201,8 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 			if len(g.choices()) > 0 {
 				ui.Row(c).Gap(8).Children(func() {
 					for _, mode := range g.choices() {
-						b := base(c, g.modeTitle(mode)).Padding(0, 10).Gap(6).Height(29).Radius(8)
+						title := a.launchTitle(g, mode)
+						b := base(c, title).Padding(0, 10).Gap(6).Height(29).Radius(8)
 						fg := palette(c).body
 						if mode == g.Mode {
 							fg = palette(c).blue
@@ -213,7 +217,7 @@ func (a *App) detail(c *ui.Context, s metrics, g *Game) {
 							if mode == g.Mode {
 								icon(c, "check", 14, fg)
 							}
-							txt(c, g.modeTitle(mode), 12.5, 550, fg)
+							txt(c, title, 12.5, 550, fg)
 						})
 					}
 					if g.Mode == native {
@@ -338,9 +342,20 @@ func (g *Game) saveLabel(dir string) string {
 
 func (a *App) confirmDialog(c *ui.Context, g *Game) {
 	setup := a.sheet == "setupWine"
+	steam := a.steamSelected(g)
 	title, hint := "通过 Wine 启动", "请确认这是你信任的游戏主程序。"
+	bin := a.lib.WinePath
+	if g.Wine32 && !steam {
+		title = "通过 Wine 启动 · 32 位兼容"
+		hint = "请确认主程序可信。此环境不迁移 Windows 用户目录中的存档。"
+		bin = wine32Path()
+	}
 	if setup {
 		title, hint = "选择 Wine", "请先选择已安装且可信的 Wine。选好后仍需确认启动。"
+	} else if steam {
+		title = "通过 Wine 和本机 Steam 启动"
+		hint = "请确认主程序和同目录的 Steam 接口来自可信安装。"
+		bin = wine32Path()
 	}
 	a.modalTop(c, title)
 	ui.Column(c).Padding(2, 25, 24).Gap(15).Children(func() {
@@ -351,13 +366,22 @@ func (a *App) confirmDialog(c *ui.Context, g *Game) {
 			txt(c, shortPath(g.wineFolder()), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(g.wineFolder())
 			if !setup {
 				txt(c, "Wine 区域 · "+g.localeName(), 12.5, 500, palette(c).body)
-				txt(c, shortPath(a.lib.WinePath), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(a.lib.WinePath)
+				txt(c, shortPath(bin), 12.5, 470, palette(c).body).TruncateMiddle().Tooltip(bin)
+			}
+			if steam {
+				txt(c, fmt.Sprintf("本机 Steam · AppID %d", g.SteamAppID), 13, 570, palette(c).blue)
 			}
 		})
+		if steam {
+			ui.Text(c, "请确认本机 Steam 已登录且当前账号拥有本作。独立 Wine 环境会自动匹配位数，不迁移旧存档。游戏仍可写入原目录或使用云存档。").FontSize(13).LineHeight(1.5).TextColor(palette(c).body)
+		}
 		ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 			action(c, "edit", "更换主程序", false).OnClick(func() { a.openSheet("edit", g) })
 			ui.Spacer(c)
 			action(c, "", "取消", false).OnClick(func() { a.sheetOpen = false })
+			if steam && !setup {
+				action(c, "", "仅检查连接", false).Disabled(a.busy != "" || a.active != nil).OnClick(func() { a.beginSteamCheck(*g) })
+			}
 			if setup {
 				action(c, "folder", "选择程序", true).OnClick(func() { a.chooseFile("wine") })
 			} else {

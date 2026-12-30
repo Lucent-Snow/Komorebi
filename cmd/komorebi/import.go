@@ -94,6 +94,7 @@ func importCatalog(l *Library, runtime Runtime, inventory, art, local, bench str
 			g.Alternate = alt
 			g.Prefix = prefix
 			g.Executable = altExe
+			g.SteamAppID = 0
 		}
 	}
 	return l.save(runtime.Data)

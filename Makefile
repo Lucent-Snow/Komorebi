@@ -29,7 +29,7 @@ check: check-reports
 	go mod verify
 	go vet ./...
 	go test -count=1 ./...
-	@for script in scripts/build.sh scripts/fetch-core.sh scripts/host.sh scripts/revision.sh scripts/smoke.sh; do bash -n "$$script" || exit 1; done
+	@for script in scripts/*.sh; do bash -n "$$script" || exit 1; done
 	@mkdir -p build
 	bash scripts/host.sh -o build/KomorebiPlayer
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Lucent-Snow/Komorebi/internal/savepaths"
@@ -18,7 +19,7 @@ func (r Runtime) saveDirs(g Game) []string {
 		!suffix(g.Executable, ".exe") || !gameFile(g.Folder, g.Executable) {
 		return dirs
 	}
-	users, err := checkedDir(r.Data, false, "Wine", "default", "drive_c", "users")
+	users, err := checkedDir(r.Data, false, "Wine", g.wineEnvironment(), "drive_c", "users")
 	if err != nil {
 		return dirs
 	}
@@ -109,7 +110,29 @@ func hasSaveMarker(dir string) bool {
 // Show the account and publisher before a user selects a candidate, even
 // when there is just one. The menu tooltip also exposes the complete path.
 func (r Runtime) roamingLabel(dir string) string {
-	users := filepath.Join(r.Data, "Wine", "default", "drive_c", "users")
+	wine := filepath.Join(r.Data, "Wine")
+	rel, err := filepath.Rel(wine, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return ""
+	}
+	env, _, _ := strings.Cut(rel, string(filepath.Separator))
+	if strings.HasPrefix(env, "steam-") {
+		id, err := strconv.ParseUint(strings.TrimPrefix(env, "steam-"), 10, 31)
+		if err != nil || id == 0 || env != "steam-"+strconv.FormatUint(id, 10) {
+			return ""
+		}
+		if label := roamingUnder(filepath.Join(wine, env, "drive_c", "users"), dir); label != "" {
+			return "Steam " + strings.TrimPrefix(env, "steam-") + " · " + label
+		}
+	}
+	for _, env := range []string{"default", "wow32"} {
+		if label := roamingUnder(filepath.Join(r.Data, "Wine", env, "drive_c", "users"), dir); label != "" {
+			return label
+		}
+	}
+	return ""
+}
+func roamingUnder(users, dir string) string {
 	rel, err := filepath.Rel(users, dir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return ""

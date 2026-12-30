@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type App struct {
 	sheet                 string
 	sheetOpen             bool
 	draft                 Game
+	steam                 steamDraft
 	busy                  string
 	scanJob               *scanJob
 	message               string
@@ -43,6 +45,23 @@ type App struct {
 	stamp                 uint64
 	active                *playing
 	testProfile           bool
+}
+
+// Keep unvalidated input out of the library, including while a background
+// scan can still change the executable associated with the open sheet.
+type steamDraft struct {
+	executable string
+	enabled    bool
+	appID      string
+	lookup     *steamLookup
+}
+
+func (d steamDraft) value(g Game) (uint32, bool) {
+	if !d.enabled || d.appID == "" || d.executable != g.Executable || !g.steamEligible() {
+		return 0, true
+	}
+	id, err := strconv.ParseUint(d.appID, 10, 32)
+	return uint32(id), err == nil && id > 0 && id <= maxSteamAppID
 }
 
 type playing struct {
@@ -146,6 +165,7 @@ func (a *App) openSheet(kind string, g *Game) {
 	if g != nil {
 		a.selected = g.ID
 		a.draft = *g
+		a.loadSteamDraft()
 	}
 }
 
@@ -218,6 +238,20 @@ func (a *App) apply() {
 	if g.Alternate == "" {
 		next.Executable = a.draft.Executable
 		next.WineLocale = a.draft.WineLocale
+		if !a.testProfile && g.Prefix == "" {
+			next.Wine32 = a.draft.Wine32 && next.Executable != ""
+			id, ok := a.steam.value(next)
+			if !ok {
+				a.message = "Steam AppID 无效，请重新关联目录"
+				return
+			}
+			next.SteamAppID = id
+			changed := next.Wine32 != g.Wine32 || id != g.SteamAppID || id != 0 && next.Executable != g.Executable
+			if changed && a.active != nil && a.active.ID == g.ID {
+				a.message = "请退出游戏后再切换兼容环境"
+				return
+			}
+		}
 	}
 	if a.saveGame(g, next) {
 		a.sheet = "detail"
@@ -299,10 +333,18 @@ func (a *App) chooseFile(kind string) {
 					a.message = "请选择同一游戏目录下的 .exe"
 					return
 				}
-				a.draft.Executable = path
+				a.selectDraftExecutable(path)
 			}
 		})
 	}()
+}
+
+func (a *App) selectDraftExecutable(path string) {
+	if a.draft.Executable != path {
+		a.draft.Executable = path
+		a.draft.SteamAppID = 0
+		a.loadSteamDraft()
+	}
 }
 
 func (a *App) scan(paths []string, target string) {
@@ -394,7 +436,7 @@ func (a *App) integrate(result Scan, target string) {
 	if a.sheetOpen && (a.sheet == "edit" || a.sheet == "render") {
 		for i, g := range previous.Games {
 			if g.ID == a.draft.ID {
-				a.draft.followRelink(&previousGames[i], g)
+				a.followRelink(&previousGames[i], g)
 				break
 			}
 		}
@@ -413,10 +455,11 @@ func (a *App) integrate(result Scan, target string) {
 
 // Program and archive selections belong to one folder. Custom artwork can
 // live anywhere. Leave notes and all other unsaved preferences untouched.
-func (d *Game) followRelink(old, linked *Game) {
+func (a *App) followRelink(old, linked *Game) {
+	d := &a.draft
 	moved := old.Folder != linked.Folder
 	if moved || old.Alternate != linked.Alternate || d.Executable == old.Executable {
-		d.Executable = linked.Executable
+		a.selectDraftExecutable(linked.Executable)
 	}
 	if moved || d.Archive == old.Archive {
 		d.Archive = linked.Archive
@@ -432,6 +475,10 @@ func (d *Game) followRelink(old, linked *Game) {
 	}
 	d.Folder, d.Application, d.Alternate, d.Prefix = linked.Folder, linked.Application, linked.Alternate, linked.Prefix
 	d.ArtID, d.Mode, d.Engine, d.Probe = linked.ArtID, linked.Mode, linked.Engine, linked.Probe
+	if moved || !d.steamEligible() {
+		d.SteamAppID = 0
+		a.loadSteamDraft()
+	}
 }
 
 func (a *App) backup(g *Game, dir string) {
@@ -490,7 +537,7 @@ func (a *App) launch(g *Game, confirmed bool) {
 		a.askFolder(g.ID)
 		return
 	}
-	if g.Mode == wine && !program(a.lib.WinePath) {
+	if g.Mode == wine && !g.Wine32 && !a.steamSelected(g) && !program(a.lib.WinePath) {
 		a.openSheet("setupWine", g)
 		return
 	}

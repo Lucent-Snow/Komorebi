@@ -122,6 +122,16 @@ func TestPreview(t *testing.T) {
 		t.Fatal(e)
 	}
 	saveFrame(t, tt, "edit")
+	a.openSheet("edit", game)
+	tt.Frame()
+	if e = tt.Click("开关 · 32 位兼容"); e != nil || !a.draft.Wine32 || game.Wine32 {
+		t.Fatalf("切换兼容环境未限定在草稿内 %v", e)
+	}
+	saveFrame(t, tt, "edit-wine32")
+	a.steam.appID = "2147483647"
+	tt.Frame()
+	navClick(t, tt, "开关 · 本机 Steam")
+	saveFrame(t, tt, "edit-steam")
 	tt.Key(0, ui.KeyEscape)
 	if e = tt.Click("列表视图"); e != nil {
 		t.Fatal(e)
@@ -152,6 +162,12 @@ func TestPreview(t *testing.T) {
 	saveFrame(t, gallery, "gallery-night")
 	navClick(t, gallery, "紧凑网格")
 	saveFrame(t, gallery, "gallery-compact")
+	t.Setenv("HOME", dir)
+	game.Mode, game.Wine32, game.SteamAppID = wine, true, maxSteamAppID
+	l.Night = true
+	steam := newApp(l, Runtime{Data: dir})
+	steam.openSheet("confirm", game)
+	saveFrame(t, ui.NewTester(steam.view, 920, 625), "confirm-steam")
 }
 
 func TestLibraryFlow(t *testing.T) {

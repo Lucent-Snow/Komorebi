@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -44,6 +45,52 @@ func (g Game) wineLocale() string {
 		}
 	}
 	return "zh_CN.UTF-8"
+}
+
+func wine32Path() string {
+	return filepath.Join(defaultPath(), "Runtimes", "wow32", "bin", "wine")
+}
+
+func (g Game) wineEnvironment() string {
+	if g.SteamAppID != 0 {
+		return "steam-" + g.steamID()
+	}
+	if g.Wine32 {
+		return "wow32"
+	}
+	return "default"
+}
+
+// Read only the DOS header and PE signature, machine and optional header magic.
+func isI386(path string) bool { return peBits(path) == 32 }
+
+func peBits(path string) int {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer file.Close()
+	var dos [64]byte
+	var pe [26]byte
+	if _, err = file.ReadAt(dos[:], 0); err != nil || string(dos[:2]) != "MZ" {
+		return 0
+	}
+	offset := int64(binary.LittleEndian.Uint32(dos[60:]))
+	if offset < 64 {
+		return 0
+	}
+	_, err = file.ReadAt(pe[:], offset)
+	if err != nil || string(pe[:4]) != "PE\x00\x00" {
+		return 0
+	}
+	machine, magic := binary.LittleEndian.Uint16(pe[4:]), binary.LittleEndian.Uint16(pe[24:])
+	switch {
+	case machine == 0x14c && magic == 0x10b:
+		return 32
+	case machine == 0x8664 && magic == 0x20b:
+		return 64
+	}
+	return 0
 }
 
 func pathPart(s string) bool {
@@ -101,6 +148,9 @@ func (g *Game) modeTitle(mode string) string {
 	case wine:
 		if g.Alternate != "" {
 			return "Wine · 中文"
+		}
+		if g.Wine32 {
+			return "Wine · 32 位兼容"
 		}
 		return "Wine · Windows"
 	case mac:
@@ -162,7 +212,7 @@ func (g *Game) saveDir(mode string) string {
 // paths about to be passed to the child, including any unsaved edits.
 func (r Runtime) playtestCommand(g Game, wineBin string) (*exec.Cmd, error) {
 	if filepath.Dir(g.Folder) != filepath.Join(filepath.Dir(r.Data), "game") ||
-		g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
+		g.SteamAppID != 0 || g.Wine32 || g.Alternate != "" || g.Prefix != "" || (g.Mode != native && g.Mode != wine) {
 		return nil, errors.New("实测仅可使用当前副本和独立的默认运行环境")
 	}
 	if g.Mode == native && (!gameFile(g.Folder, g.Archive) || (g.ExtraArchive != "" && !gameFile(g.Folder, g.ExtraArchive))) {
@@ -201,12 +251,28 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 		cmd = exec.Command(r.Player, r.Core, g.Folder, g.Title, scale, filepath.Base(g.Archive), patch)
 		cmd.Dir = g.Folder
 	case wine:
+		if g.SteamAppID != 0 {
+			return r.steamCommand(g)
+		}
+		if g.Wine32 {
+			if g.Prefix != "" || g.Alternate != "" {
+				return nil, errors.New("自定义环境不能切换到 32 位兼容模式")
+			}
+			dir, err := checkedDir(defaultPath(), false, "Runtimes", "wow32", "bin")
+			wineBin = wine32Path()
+			if err != nil || !gameFile(dir, wineBin) || !program(wineBin) {
+				return nil, errors.New("未安装 32 位兼容环境，请在编辑资料里关闭 32 位兼容")
+			}
+		}
 		if !filepath.IsAbs(wineBin) || !program(wineBin) {
 			return nil, errors.New("请先在设置中选择本机的 Wine 程序")
 		}
 		if !suffix(g.Executable, ".exe") || !pathPart(filepath.Base(g.Executable)) ||
 			!gameFile(g.wineFolder(), g.Executable) || !gamedir.HasHeader(g.Executable, "MZ") {
 			return nil, errors.New("请选择游戏根目录内的 Windows 主程序，不能使用符号链接")
+		}
+		if g.Wine32 && !isI386(g.Executable) {
+			return nil, errors.New("请选择 32 位 x86 主程序，或在编辑资料里关闭 32 位兼容")
 		}
 		prefix := g.Prefix
 		if g.Alternate != "" {
@@ -218,7 +284,7 @@ func (r Runtime) command(g Game, wineBin string) (*exec.Cmd, error) {
 		} else {
 			var err error
 			if prefix == "" {
-				prefix, err = checkedDir(r.Data, true, "Wine", "default")
+				prefix, err = checkedDir(r.Data, true, "Wine", g.wineEnvironment())
 			} else {
 				prefix, err = checkedDir(prefix, true)
 			}

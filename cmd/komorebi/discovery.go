@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
+	"github.com/Lucent-Snow/Komorebi/internal/steamlib"
 )
 
 func canonical(path string) string {
@@ -64,6 +65,7 @@ func (g *Game) files() bool { return g.fileTarget().exists() }
 func (g *Game) detach() {
 	g.Folder, g.Archive, g.ExtraArchive, g.Application, g.Executable = "", "", "", "", ""
 	g.Mode, g.Engine, g.Probe = "", "", ""
+	g.SteamAppID = 0
 }
 
 func (g *Game) choices() []string {
@@ -121,7 +123,14 @@ func discoverContext(ctx context.Context, paths []string) Scan {
 		if ctx.Err() != nil {
 			return Scan{}
 		}
-		out.Items = append(out.Items, fromCandidate(c))
+		g := fromCandidate(c)
+		// Only consult sibling manifests for a single explicitly selected game.
+		if len(paths) == 1 && len(s.Items) == 1 && g.ArtID == "" && g.Title == filepath.Base(g.Folder) {
+			if item, ok := steamlib.FromFolder(paths[0]); ok && item.Title != "" && sameFile(item.Folder, g.Folder) {
+				g.Title = item.Title
+			}
+		}
+		out.Items = append(out.Items, g)
 	}
 	return out
 }
@@ -244,6 +253,9 @@ func (l *Library) addInBatch(g *Game, target string, folders importFolders) (*Ga
 		related.Mode = g.Mode
 		related.Alternate = g.Alternate
 		related.Prefix = g.Prefix
+		if related.Folder != before.Folder || related.Executable != before.Executable || !related.steamEligible() {
+			related.SteamAppID = 0
+		}
 		if !regular(related.Cover) {
 			related.Cover = g.Cover
 		}

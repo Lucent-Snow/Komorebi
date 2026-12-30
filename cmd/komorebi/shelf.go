@@ -12,11 +12,23 @@ type shelfAction struct {
 	disabled, running  bool
 }
 
+func (a *App) steamSelected(g *Game) bool {
+	return !a.testProfile && g.SteamAppID != 0 && g.steamEligible()
+}
+
+// History only records the route, not the current Steam preference.
+func (a *App) launchTitle(g *Game, mode string) string {
+	if mode == wine && a.steamSelected(g) {
+		return "Wine · 本机 Steam"
+	}
+	return g.modeTitle(mode)
+}
+
 func (a *App) shelfAction(g *Game) shelfAction {
-	act := shelfAction{label: "开始游戏", icon: "play", route: g.modeTitle(g.Mode), disabled: a.active != nil || a.busy != ""}
+	act := shelfAction{label: "开始游戏", icon: "play", route: a.launchTitle(g, g.Mode), disabled: a.active != nil || a.busy != ""}
 	switch {
 	case a.active != nil && a.active.ID == g.ID:
-		act.label, act.icon, act.route, act.running = "运行中", "screen", g.modeTitle(a.active.Mode), true
+		act.label, act.icon, act.route, act.running = "运行中", "screen", a.launchTitle(g, a.active.Mode), true
 		if a.active.unconfirmed {
 			act.label = "待确认退出"
 		} else if a.active.stopWaiting != nil {
@@ -26,7 +38,7 @@ func (a *App) shelfAction(g *Game) shelfAction {
 		act.label, act.icon, act.route, act.disabled = "副本不可用", "link", "请检查测试目录", true
 	case !a.ready[g.ID]:
 		act.label, act.icon, act.route = "关联目录", "link", "待关联"
-	case g.Mode == wine && a.lib.WinePath == "":
+	case g.Mode == wine && !g.Wine32 && !a.steamSelected(g) && a.lib.WinePath == "":
 		act.label, act.icon = "配置 Wine", "settings"
 	case g.Last > 0:
 		act.label = "启动游戏"
@@ -80,7 +92,7 @@ func (a *App) play(c *ui.Context, g *Game, h float32, menu bool) {
 			}
 			more.Menu(func(m *ui.Menu) {
 				for _, mode := range choices {
-					if m.Item(g.modeTitle(mode)).Checked(mode == g.Mode).Chosen() {
+					if m.Item(a.launchTitle(g, mode)).Checked(mode == g.Mode).Chosen() {
 						a.switching(g, mode)
 					}
 				}
@@ -180,7 +192,7 @@ func (a *App) hero(c *ui.Context, s metrics, g *Game) {
 				txt(c, label, 12.5, 610, p.blue).LetterSpacing(.8)
 				if a.ready[g.ID] {
 					ui.Box(c).Size(19, 1).Background(p.light.Alpha(.65)).Margin(0, 3)
-					txt(c, g.modeTitle(g.Mode), 12.5, 510, p.body)
+					txt(c, a.launchTitle(g, g.Mode), 12.5, 510, p.body)
 				}
 			})
 			head := base(c, "查看"+g.Title).MaxWidth(width).Justify(ui.Start).Tooltip(g.Title)

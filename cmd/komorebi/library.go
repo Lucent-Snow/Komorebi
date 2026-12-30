@@ -85,7 +85,9 @@ type Game struct {
 	Note             string `json:",omitempty"`
 	Folder           string `json:",omitempty"`
 	Executable       string `json:",omitempty"`
+	Wine32           bool   `json:",omitempty"`
 	WineLocale       string `json:",omitempty"`
+	SteamAppID       uint32 `json:",omitempty"`
 	Application      string `json:",omitempty"`
 	Archive          string `json:",omitempty"`
 	ExtraArchive     string `json:",omitempty"`
@@ -101,6 +103,15 @@ type Game struct {
 	Added     int64
 	Last      int64 `json:",omitempty"`
 	Seconds   int64 `json:",omitempty"`
+}
+
+const maxSteamAppID = 1<<31 - 1
+
+// A title with both native and Wine routes keeps its Wine settings when
+// switching routes. The launch path still checks the actual file on disk.
+func (g Game) steamEligible() bool {
+	return g.Folder != "" && g.Application == "" && g.Alternate == "" &&
+		g.Prefix == "" && suffix(g.Executable, ".exe")
 }
 
 type Play struct {
