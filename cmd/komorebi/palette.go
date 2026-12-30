@@ -9,8 +9,8 @@ type colors struct {
 }
 
 var day = colors{
-	ink: ui.Hex("#15243D"), body: ui.Hex("#405370"), muted: ui.Hex("#718199"), light: ui.Hex("#8597B1"), edge: ui.Hex("#DFE7F1"),
-	paper: ui.Hex("#FCFDFF"), face: white, ice: ui.Hex("#F1F6FC"), blue: ui.Hex("#2372E7"), azure: ui.Hex("#3083F3"), sky: ui.Hex("#E3EFFF"), coral: ui.Hex("#E94F6E"),
+	ink: ui.Hex("#15243D"), body: ui.Hex("#405370"), muted: ui.Hex("#5C6E87"), light: ui.Hex("#8597B1"), edge: ui.Hex("#DFE7F1"),
+	paper: ui.Hex("#FCFDFF"), face: white, ice: ui.Hex("#F1F6FC"), blue: ui.Hex("#185FC6"), azure: ui.Hex("#3083F3"), sky: ui.Hex("#E3EFFF"), coral: ui.Hex("#B82C51"),
 	navTop: ui.Hex("#F2F7FE"), navBottom: ui.Hex("#EAF3FF"), navLine: ui.Hex("#DFEAF8"), selection: ui.Hex("#DCEBFF"), pressed: ui.Hex("#CFE4FF"), navHover: ui.RGBA(255, 255, 255, .82), blush: ui.Hex("#FFF1F5"), scene: skyArt,
 }
 var moon = colors{

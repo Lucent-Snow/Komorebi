@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
 func saveFrame(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
+	tt.Advance(650 * time.Millisecond)
 	f, e := os.Create(filepath.Join("..", "..", "build", "previews", name+".png"))
 	if e != nil {
 		t.Fatal(e)
@@ -19,6 +21,41 @@ func saveFrame(t *testing.T, tt *ui.Tester, name string) {
 		t.Fatal(err)
 	}
 	f.Close()
+}
+
+// Give the gallery both linked and unlinked fictional titles. The only
+// local resources are tiny invalid headers in the test's own directory.
+func galleryShelf(t *testing.T) *App {
+	t.Helper()
+	dir := t.TempDir()
+	l := &Library{Version: schema}
+	items := []struct{ title, name, brand string }{
+		{"海边来信", "Ocean Letter", "Paper Studio"},
+		{"风铃", "Wind Bell", "Wind"},
+		{"初雪列车", "The First Snow", "Snowfield"},
+		{"明日的风向", "Tomorrow's Breeze", "April Note"},
+		{"月光邮局", "Moonlit Post", "Lunette"},
+		{"灯塔与鲸", "Northern Shore", "Paper Studio"},
+		{"雨后花园", "After the Rain", "April Note"},
+		{"晚风的信笺", "Letters at Dusk", "Wind"},
+		{"夏日信号", "Summer Signals", "Blue Hour"},
+		{"花信风", "April Winds", "Lunette"},
+	}
+	for i, item := range items {
+		g := newGame(Work{Title: item.title, Alt: item.name, Brand: item.brand, Year: "2026"})
+		if i != 5 && i != 7 {
+			g.Archive = put(t, dir, "Gallery/"+item.name+"/book.pfs", "pf8")
+			g.Folder, g.Mode = filepath.Dir(g.Archive), native
+		}
+		g.Favorite = i == 0 || i == 4
+		if i == 2 || i == 3 {
+			g.State = i - 1
+		}
+		l.Games = append(l.Games, g)
+	}
+	l.finish(l.Games[0].ID, native, time.Date(2026, 1, 1, 18, 0, 0, 0, time.Local), 74*time.Minute)
+	l.Featured = l.Games[0].ID
+	return newApp(l, Runtime{Data: dir})
 }
 
 func TestPreview(t *testing.T) {
@@ -85,6 +122,16 @@ func TestPreview(t *testing.T) {
 		t.Fatal(e)
 	}
 	saveFrame(t, tt, "edit")
+	a.openSheet("edit", game)
+	tt.Frame()
+	if e = tt.Click("开关 · 32 位兼容"); e != nil || !a.draft.Wine32 || game.Wine32 {
+		t.Fatalf("切换兼容环境未限定在草稿内 %v", e)
+	}
+	saveFrame(t, tt, "edit-wine32")
+	a.steam.appID = "2147483647"
+	tt.Frame()
+	navClick(t, tt, "开关 · 本机 Steam")
+	saveFrame(t, tt, "edit-steam")
 	tt.Key(0, ui.KeyEscape)
 	if e = tt.Click("列表视图"); e != nil {
 		t.Fatal(e)
@@ -104,6 +151,23 @@ func TestPreview(t *testing.T) {
 	a.lib = &Library{Version: 1}
 	tt.Frame()
 	saveFrame(t, tt, "welcome")
+	tt.SetScale(1)
+	tt.SetSize(920, 625)
+	navClick(t, tt, "切换深色外观")
+	saveFrame(t, tt, "welcome-night")
+	full := galleryShelf(t)
+	gallery := ui.NewTester(full.view, 1230, 818)
+	saveFrame(t, gallery, "gallery")
+	navClick(t, gallery, "切换深色外观")
+	saveFrame(t, gallery, "gallery-night")
+	navClick(t, gallery, "紧凑网格")
+	saveFrame(t, gallery, "gallery-compact")
+	t.Setenv("HOME", dir)
+	game.Mode, game.Wine32, game.SteamAppID = wine, true, maxSteamAppID
+	l.Night = true
+	steam := newApp(l, Runtime{Data: dir})
+	steam.openSheet("confirm", game)
+	saveFrame(t, ui.NewTester(steam.view, 920, 625), "confirm-steam")
 }
 
 func TestLibraryFlow(t *testing.T) {
@@ -195,15 +259,21 @@ func TestEditAndRemove(t *testing.T) {
 	if g.Title != "作品甲" {
 		t.Fatal(g.Title)
 	}
-	click("从游戏库移除")
+	click("更多操作")
+	if err := tt.ChooseMenuItem("从游戏库移除…"); err != nil {
+		t.Fatal(err)
+	}
 	click("取消")
 	if len(l.Games) != 1 {
 		t.Fatal("cancel failed")
 	}
 	click("详情 · 作品甲")
-	click("从游戏库移除")
+	click("更多操作")
+	if err := tt.ChooseMenuItem("从游戏库移除…"); err != nil {
+		t.Fatal(err)
+	}
 	click("确认移除")
-	if !tt.HasText("第一部作品，从这里开始") || len(l.Games) != 0 {
+	if _, ok := tt.Access("选择游戏文件夹"); !ok || len(l.Games) != 0 {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -242,9 +312,14 @@ func TestUnlinkUI(t *testing.T) {
 	g.Favorite = true
 	a := newApp(l, Runtime{Data: dir})
 	tt := ui.NewTester(a.view, 920, 625)
-	for _, s := range []string{"详情 · " + g.Title, "解除关联", "取消", "解除关联", "确认解除"} {
+	for _, s := range []string{"详情 · " + g.Title, "更多操作", "取消", "更多操作", "确认解除"} {
 		if e := tt.Click(s); e != nil {
 			t.Fatal(e)
+		}
+		if s == "更多操作" {
+			if err := tt.ChooseMenuItem("解除关联…"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	read, e := loadLibrary(dir)

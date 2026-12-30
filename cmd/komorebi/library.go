@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	textnorm "golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -35,13 +37,14 @@ type Work struct {
 	Keys  []string
 }
 
+// APFS can return decomposed kana even when the search field uses one rune.
 func norm(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, s)
+	}, textnorm.NFKC.String(s))
 }
 
 func match(names ...string) Work {
@@ -82,6 +85,9 @@ type Game struct {
 	Note             string `json:",omitempty"`
 	Folder           string `json:",omitempty"`
 	Executable       string `json:",omitempty"`
+	Wine32           bool   `json:",omitempty"`
+	WineLocale       string `json:",omitempty"`
+	SteamAppID       uint32 `json:",omitempty"`
 	Application      string `json:",omitempty"`
 	Archive          string `json:",omitempty"`
 	ExtraArchive     string `json:",omitempty"`
@@ -99,6 +105,15 @@ type Game struct {
 	Seconds   int64 `json:",omitempty"`
 }
 
+const maxSteamAppID = 1<<31 - 1
+
+// A title with both native and Wine routes keeps its Wine settings when
+// switching routes. The launch path still checks the actual file on disk.
+func (g Game) steamEligible() bool {
+	return g.Folder != "" && g.Application == "" && g.Alternate == "" &&
+		g.Prefix == "" && suffix(g.Executable, ".exe")
+}
+
 type Play struct {
 	GameID  string
 	Mode    string
@@ -107,11 +122,15 @@ type Play struct {
 }
 
 type Library struct {
+	// Built on demand. A saved edit invalidates all derived search text.
+	search        []searchRow
 	Version       int
 	Games         []*Game
 	History       []Play `json:",omitempty"`
 	Featured      string `json:",omitempty"`
+	Pinned        string `json:",omitempty"`
 	WinePath      string `json:",omitempty"`
+	PendingWine   string `json:",omitempty"`
 	Sort          int    `json:",omitempty"`
 	List          bool   `json:",omitempty"`
 	Night         bool   `json:",omitempty"`
@@ -134,10 +153,14 @@ func (l *Library) game(id string) *Game {
 }
 
 func (l *Library) remove(id string) {
+	l.search = nil
 	l.Games = slices.DeleteFunc(l.Games, func(g *Game) bool { return g.ID == id })
 	l.History = slices.DeleteFunc(l.History, func(p Play) bool { return p.GameID == id })
 	if l.Featured == id {
 		l.Featured = ""
+	}
+	if l.Pinned == id {
+		l.Pinned = ""
 	}
 }
 
@@ -181,6 +204,9 @@ func (l *Library) valid() error {
 	}
 	if l.Sort < 0 || l.Sort >= len(sorts) {
 		l.Sort = 0
+	}
+	if !ids[l.PendingWine] {
+		l.PendingWine = ""
 	}
 	return nil
 }
@@ -227,6 +253,7 @@ func atomicFile(path string, fn func(io.Writer) error) error {
 }
 
 func (l *Library) save(dir string) error {
+	l.search = nil
 	if err := l.valid(); err != nil {
 		return err
 	}
@@ -237,45 +264,95 @@ func (l *Library) save(dir string) error {
 	})
 }
 
+type searchRow struct {
+	text    string
+	compact string
+}
+
+// Aliases are loaded once at startup. Joining and normalizing a long note on
+// every keystroke is expensive, especially on a Japanese or bilingual shelf.
+func (l *Library) indexSearch() {
+	if len(l.search) == len(l.Games) {
+		return
+	}
+	aliases := make(map[string]string, len(works))
+	for _, w := range works {
+		aliases[w.ID] = strings.Join(w.Keys, " ")
+	}
+	l.search = make([]searchRow, len(l.Games))
+	for i, g := range l.Games {
+		l.search[i].text = strings.ToLower(strings.Join([]string{g.Title, g.Original, g.Brand, g.Note, g.Year, filepath.Base(g.Folder), aliases[g.ArtID]}, " "))
+	}
+}
+
 func (l *Library) filtered(page, q string, ready map[string]bool) []*Game {
-	var rows []*Game
+	order := l.Sort
+	if page == "recent" {
+		order = 1
+	}
 	words := strings.Fields(strings.ToLower(q))
-	for _, g := range l.Games {
+	if page == "library" && !l.InstalledOnly && len(words) == 0 && order == 0 {
+		// Callers draw the result without mutating its backing slice.
+		return l.Games
+	}
+	var rows []*Game
+	var folded []string
+	if len(words) > 0 {
+		l.indexSearch()
+		for _, word := range words {
+			folded = append(folded, norm(word))
+		}
+	}
+	progress := -1
+	if strings.HasPrefix(page, "s") {
+		if len(page) != 2 || page[1] < '0' || int(page[1]-'0') >= len(states) {
+			return nil
+		}
+		progress = int(page[1] - '0')
+	}
+	byTitle := make(map[*Game]string)
+games:
+	for idx, g := range l.Games {
 		if page == "fav" && !g.Favorite || page == "recent" && g.Last == 0 || page == "local" && !ready[g.ID] || page == "library" && l.InstalledOnly && !ready[g.ID] {
 			continue
 		}
-		if strings.HasPrefix(page, "s") && page != fmt.Sprintf("s%d", g.State) {
+		if progress >= 0 && g.State != progress {
 			continue
 		}
-		names := strings.ToLower(strings.Join([]string{g.Title, g.Original, g.Brand, g.Note, g.Year, filepath.Base(g.Folder), strings.Join(byID(g.ArtID).Keys, " ")}, " "))
-		ok := true
-		for _, word := range words {
-			if !strings.Contains(names, word) && (norm(word) == "" || !strings.Contains(norm(names), norm(word))) {
-				ok = false
-				break
+		if len(words) > 0 {
+			row := &l.search[idx]
+			for i, word := range words {
+				if strings.Contains(row.text, word) {
+					continue
+				}
+				if row.compact == "" {
+					row.compact = norm(row.text)
+				}
+				if folded[i] == "" || !strings.Contains(row.compact, folded[i]) {
+					continue games
+				}
 			}
 		}
-		if ok {
-			rows = append(rows, g)
+		if order == 3 {
+			byTitle[g] = strings.ToLower(g.Title)
 		}
+		rows = append(rows, g)
 	}
-	sortMode := l.Sort
-	if page == "recent" {
-		sortMode = 1
+	if order == 0 {
+		return rows
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		switch sortMode {
+	slices.SortStableFunc(rows, func(a, b *Game) int {
+		switch order {
 		case 1:
-			return a.Last > b.Last
+			return cmp.Compare(b.Last, a.Last)
 		case 2:
-			return a.Added > b.Added
+			return cmp.Compare(b.Added, a.Added)
 		case 3:
-			return strings.ToLower(a.Title) < strings.ToLower(b.Title)
+			return strings.Compare(byTitle[a], byTitle[b])
 		case 4:
-			return a.Seconds > b.Seconds
+			return cmp.Compare(b.Seconds, a.Seconds)
 		}
-		return false
+		return 0
 	})
 	return rows
 }

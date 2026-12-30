@@ -2,7 +2,6 @@ package gamedir
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -15,15 +14,18 @@ func identify(entries []os.DirEntry, g *Candidate) string {
 	if g.Archive != "" {
 		return "ARTEMIS / PF8"
 	}
-	var xp3, renpy, scene, dat bool
+	var xp3, renpy, game, scene, dat bool
 	for _, f := range entries {
 		if f.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		name := strings.ToLower(f.Name())
 		if f.IsDir() {
-			if name == "renpy" {
+			switch name {
+			case "renpy":
 				renpy = true
+			case "game":
+				game = true
 			}
 			continue
 		}
@@ -47,7 +49,7 @@ func identify(entries []os.DirEntry, g *Candidate) string {
 		case "data.xp3", "startup.tjs":
 			xp3 = true
 		default:
-			if suffix(name, ".xp3") {
+			if hasExt(name, ".xp3") {
 				xp3 = true
 			}
 		}
@@ -55,7 +57,7 @@ func identify(entries []os.DirEntry, g *Candidate) string {
 	if xp3 {
 		return "KiriKiri / XP3"
 	}
-	if renpy && directory(filepath.Join(g.Folder, "game")) {
+	if renpy && game {
 		return "Ren’Py"
 	}
 	if scene && dat {

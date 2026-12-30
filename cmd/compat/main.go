@@ -28,7 +28,8 @@ const help = `Komorebi · 兼容性实测
 
   ./build/compat demo
   ./build/compat scan [-probe] [-names] 游戏目录或目录集合 ...
-  ./build/compat prepare 单部游戏根目录
+  ./build/compat prepare [-fresh] 单部游戏根目录
+      默认复制游戏目录内的存档。-fresh 跳过常见存档目录和游戏根目录下 UserData 的内容。
   ./build/compat play 测试编号
   ./build/compat report -route scan [-probe] 版本参数 [-write] 单部游戏根目录
   ./build/compat report -route native|wine 版本参数 [-wine-version 数字版本] [-pass 阶段,...] [-fail 阶段,... -issue 分类] [-write] 测试编号
@@ -105,14 +106,19 @@ func run(args []string, out io.Writer) error {
 	}
 	switch name {
 	case "prepare":
-		if len(args) != 1 {
+		f := flags("prepare")
+		fresh := f.Bool("fresh", false, "在新副本中留空常见存档目录")
+		if f.Parse(args) != nil || f.NArg() != 1 || f.Arg(0) == "" {
 			return badArgs
 		}
-		id, c, err := playtest.Prepare(repo, revision, args[0])
+		id, c, err := playtest.Prepare(repo, revision, f.Arg(0), *fresh)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "测试编号 %s · %s · 探测 %s · 未运行\n./build/compat play %s\n", id, c.Engine, c.Probe, id)
+		if *fresh {
+			fmt.Fprintln(out, "-fresh 已跳过常见存档目录和游戏根目录下 UserData 的内容。其他位置的存档仍可能生效。")
+		}
 		if revision == "local" {
 			fmt.Fprintln(out, "当前是开发构建，仅可用于本地试跑。")
 		}

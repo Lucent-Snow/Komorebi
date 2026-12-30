@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/Lucent-Snow/Komorebi/internal/gamedir"
 )
 
 // importCatalog is explicit and offline. No paths from the inventory are
@@ -52,11 +54,15 @@ func importCatalog(l *Library, runtime Runtime, inventory, art, local, bench str
 			if !regular(src) {
 				continue
 			}
+			dest, err := checkedDir(runtime.Data, true, "Artwork")
+			if err != nil {
+				return err
+			}
 			f, err := os.Open(src)
 			if err != nil {
 				return err
 			}
-			err = atomicFile(filepath.Join(runtime.Data, "Artwork", name), func(dst io.Writer) error { _, e := io.Copy(dst, f); return e })
+			err = atomicFile(filepath.Join(dest, name), func(dst io.Writer) error { _, e := io.Copy(dst, f); return e })
 			f.Close()
 			if err != nil {
 				return err
@@ -82,12 +88,13 @@ func importCatalog(l *Library, runtime Runtime, inventory, art, local, bench str
 			prefix := canonical(filepath.Join(bench, "prefix"))
 			alt := canonical(filepath.Join(bench, "testgame"))
 			altExe := filepath.Join(alt, filepath.Base(g.Executable))
-			if !suffix(altExe, ".exe") || !sameFile(filepath.Join(prefix, "dosdevices", "t:"), alt) || !regular(altExe) || !magic(altExe, "MZ") {
+			if !suffix(altExe, ".exe") || !sameFile(filepath.Join(prefix, "dosdevices", "t:"), alt) || !gamedir.HasHeader(altExe, "MZ") {
 				return fmt.Errorf("现有中文运行环境不完整")
 			}
 			g.Alternate = alt
 			g.Prefix = prefix
 			g.Executable = altExe
+			g.SteamAppID = 0
 		}
 	}
 	return l.save(runtime.Data)
